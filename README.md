@@ -11,7 +11,7 @@ App de escritorio (Electron + xterm.js + node-pty) con un listado de sesiones de
 - **Notificaciones** de escritorio cuando una sesión termina o necesita tu atención.
 - **Memoria de sesiones**: si la app se cierra o la PC se cae, al volver se reabren solas las sesiones que estaban abiertas (`claude --resume`) y queda seleccionada la que estabas mirando. El guardado es atómico y periódico.
 - **Intro de arranque** "entrando al futuro de los vehículos" (`assets/intro.mp4`): llega el auto Vectrix, Vex te invita a subir de copiloto, arrancás y entrás al túnel; el logo de ARTEKIUM cruza el warp justo cuando aparece la ciudad del futuro y cierra con el logo. Se saltea con cualquier tecla o click.
-- **Agentes (vista 3D)**: cada sesión de Claude Code de la PC es un robot Vex trabajando en una manzana con taller, concesionario, distribuidor de repuestos y terminal automotriz. Va a la estación según la herramienta que usa, toma mate cuando termina, se duerme si queda quieta y se va caminando al cerrarse; cada robot se llama según la tarea que está haciendo (el título que Claude Code le pone a la conversación); los subagentes son drones. Cuando una sesión sube a testing o prod (MR a main, tag `prod-*`, deploy) llega un camión **TESTING**/**PROD**, el agente carga los pedidos y el camión se va cuando la sesión termina. Click en un robot abre su terminal.
+- **Agentes (vista 3D)**: autos reales, texturas PBR e iluminación HDRI; cada sesión de Claude Code de la PC es un robot Vex trabajando en una manzana con taller, concesionario, distribuidor de repuestos y terminal automotriz. Va a la estación según la herramienta que usa, toma mate cuando termina, se duerme si queda quieta y se va caminando al cerrarse; cada robot se llama según la tarea que está haciendo (el título que Claude Code le pone a la conversación); los subagentes son drones. Cuando una sesión sube a testing o prod (MR a main, tag `prod-*`, deploy) llega un camión **TESTING**/**PROD**, el agente carga los pedidos y el camión se va cuando la sesión termina. Click en un robot abre su terminal.
 - **Enjambre**: al crear una terminal, un enjambre de nano-drones sale del botón "+" y arma la pantalla.
 - **Rama git** de cada sesión (soporta worktrees).
 - **Carpetas sugeridas**: detecta repos y worktrees en `~/repositories`.
@@ -75,3 +75,4 @@ Si la instalaste con `git clone`, la consola revisa al arrancar (y cada 6 h) si 
   sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
   ```
 - Los logos e isologo de Vectrix y el logo de Artekium en `assets/` son marcas de sus dueños.
+- Los modelos 3D y texturas de la vista Agentes tienen sus créditos en [`assets/agentes/CREDITS.md`](assets/agentes/CREDITS.md) (autos CC BY 4.0, props y texturas de Poly Haven CC0).

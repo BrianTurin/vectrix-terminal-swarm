@@ -11,6 +11,9 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer.js';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 
 const root = document.getElementById('taller');
 const tip = root.querySelector('.taller-tip');
@@ -96,7 +99,16 @@ function mesh(geo, mat, x = 0, y = 0, z = 0, parent) {
   if (parent) parent.add(m);
   return m;
 }
-const box = (w, h, d, mat, x, y, z, p) => mesh(new THREE.BoxGeometry(w, h, d), mat, x, y, z, p);
+const crates = []; // cajas de cartón: se reemplazan por el modelo PBR cuando carga
+let toCrate = null;
+const box = (w, h, d, mat, x, y, z, p) => {
+  const m = mesh(new THREE.BoxGeometry(w, h, d), mat, x, y, z, p);
+  if (M.cardboard?.includes(mat)) {
+    crates.push(m);
+    toCrate?.(m);
+  }
+  return m;
+};
 const rbox = (w, h, d, r, mat, x, y, z, p) => mesh(new RoundedBoxGeometry(w, h, d, 3, r), mat, x, y, z, p);
 const cyl = (rt, rb, h, mat, x, y, z, p, seg = 20) => mesh(new THREE.CylinderGeometry(rt, rb, h, seg), mat, x, y, z, p);
 const sph = (r, mat, x, y, z, p) => mesh(new THREE.SphereGeometry(r, 20, 14), mat, x, y, z, p);
@@ -158,20 +170,20 @@ ground.castShadow = false;
 
 // calle con asfalto y líneas
 const asphaltTex = canvasTex(1024, 128, (c, w, h) => {
-  c.fillStyle = '#26292e';
-  c.fillRect(0, 0, w, h);
-  for (let i = 0; i < 5000; i++) {
-    const v = 30 + rand() * 40;
-    c.fillStyle = `rgba(${v},${v},${v + 4},0.5)`;
-    c.fillRect(rand() * w, rand() * h, 2, 2);
-  }
+  c.clearRect(0, 0, w, h);
   c.fillStyle = '#e8e2c8';
   for (let x = 0; x < w; x += 64) c.fillRect(x, h / 2 - 2, 36, 4);
   c.fillStyle = '#d8d8d8';
   c.fillRect(0, 6, w, 3);
   c.fillRect(0, h - 9, w, 3);
 }, { repeat: [6, 1] });
-const road = mesh(new THREE.PlaneGeometry(120, 6), new THREE.MeshStandardMaterial({ map: asphaltTex, roughness: 0.85 }), 0, 0, 0, scene);
+const roadMat = new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.9 });
+const road = mesh(new THREE.PlaneGeometry(120, 6), roadMat, 0, 0, 0, scene);
+const marks = new THREE.Mesh(new THREE.PlaneGeometry(120, 6), new THREE.MeshStandardMaterial({ map: asphaltTex, transparent: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 }));
+marks.rotation.x = -Math.PI / 2;
+marks.position.y = 0.005;
+marks.receiveShadow = true;
+scene.add(marks);
 road.rotation.x = -Math.PI / 2;
 road.castShadow = false;
 // veredas
@@ -235,8 +247,10 @@ for (let i = 0; i < 40; i++) {
 // ======================================================================================
 // autos
 // ======================================================================================
-function makeCar(color, { glassy = true } = {}) {
+const carSlots = []; // { g, model }: el auto procedural se reemplaza por el modelo .glb al cargar
+function makeCar(color, { glassy = true, model = null } = {}) {
   const g = new THREE.Group();
+  if (model) carSlots.push({ g, model });
   const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.6, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.06 });
   const side = new THREE.Shape();
   side.moveTo(-2.2, 0.28);
@@ -298,6 +312,9 @@ const AISLE_D = 7.0; // pasillo de adelante para moverse adentro sin atravesar l
 const STATION_LABEL = { shelf: 'buscando repuestos', phone: 'al teléfono', work: 'trabajando', pc: 'en el scanner', bench: 'tomando mate' };
 
 const animated = []; // funciones (t, dt) de decorado animado
+const propSlots = []; // mallas provisorias que se cambian por un modelo (userData.prop)
+const floorMats = [];
+const wallMats = [];
 const interiorLights = [];
 const screens = [];
 
@@ -332,14 +349,8 @@ function signTexture(name, sub) {
 
 function floorTexture(seed) {
   return canvasTex(512, 512, (c, w, h) => {
-    c.fillStyle = '#474e58';
-    c.fillRect(0, 0, w, h);
-    for (let i = 0; i < 3000; i++) {
-      const v = 80 + rand() * 40;
-      c.fillStyle = `rgba(${v},${v + 4},${v + 10},0.25)`;
-      c.fillRect(rand() * w, rand() * h, 3, 3);
-    }
-    c.strokeStyle = 'rgba(30,35,45,0.5)';
+    c.clearRect(0, 0, w, h);
+    c.strokeStyle = 'rgba(20,24,30,0.35)';
     c.lineWidth = 2;
     for (let x = 0; x <= w; x += w / 6) {
       c.beginPath();
@@ -451,12 +462,13 @@ function liftWithCar(p, x, z, color) {
     box(0.28, 2.6, 0.28, M.rackBlue, sx, 1.3, 0, g);
     box(0.3, 0.05, 2.2, M.steel, sx * 0.86, 1.18, 0, g);
   }
-  const car = makeCar(color);
+  const car = makeCar(color, { model: 'ford-focus' });
   car.position.y = 1.22;
   g.add(car);
   // caja de herramientas roja
   const tb = rbox(0.6, 0.9, 0.45, 0.03, new THREE.MeshPhysicalMaterial({ color: 0xc8262c, roughness: 0.3, clearcoat: 0.8 }), 2.8, 0.45, 1.2, g);
-  void tb;
+  tb.userData.prop = 'metal_tool_chest';
+  propSlots.push(tb);
   animated.push((t) => {
     car.position.y = 1.22 + Math.sin(t * 0.25) * 0.05;
   });
@@ -471,7 +483,7 @@ function showroom(p, x, z) {
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.1;
   g.add(ring);
-  const car = makeCar(0xe9edf3);
+  const car = makeCar(0xe9edf3, { model: 'ford-mustang' });
   car.position.y = 0.1;
   g.add(car);
   const spot = new THREE.SpotLight(0xdde9ff, 22, 12, 0.5, 0.6, 1.4);
@@ -616,7 +628,16 @@ for (const b of BUILDINGS) {
   buildingByKey[b.key] = b;
 
   // piso
-  const floor = box(BW, 0.12, BD, new THREE.MeshStandardMaterial({ map: floorTexture(b.key), roughness: 0.55, metalness: 0.05 }), b.cx, 0.06, cz, g);
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x6a7079, roughness: 0.7, metalness: 0.05 });
+  floorMats.push(floorMat);
+  const floor = box(BW, 0.12, BD, floorMat, b.cx, 0.06, cz, g);
+  // demarcación pintada encima del hormigón
+  const lines = new THREE.Mesh(new THREE.PlaneGeometry(BW, BD), new THREE.MeshStandardMaterial({ map: floorTexture(b.key), transparent: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 }));
+  lines.rotation.x = -Math.PI / 2;
+  lines.position.set(b.cx, 0.122, cz);
+  lines.receiveShadow = true;
+  if (!north) lines.rotation.z = Math.PI;
+  g.add(lines);
   floor.castShadow = false;
   if (!north) floor.rotation.y = Math.PI;
   // paredes: la del norte alta, la del sur baja (corte para ver adentro desde la cámara)
@@ -634,6 +655,7 @@ for (const b of BUILDINGS) {
     c.fillRect(0, h - 26, w, 10);
   }, { repeat: [2, 1] });
   const wallMat = new THREE.MeshStandardMaterial({ map: ribs, roughness: 0.75 });
+  wallMats.push(wallMat);
   box(BW, wallH, 0.2, wallMat, b.cx, wallH / 2, back, g);
   for (const sx of [-BW / 2, BW / 2]) {
     const sideH = north ? wallH : 0.9;
@@ -677,8 +699,8 @@ for (const b of BUILDINGS) {
 }
 
 // autos estacionados en la calle
-[[-16, -1.6, 0xb8242b, 0], [12, 1.6, 0xe9edf3, Math.PI], [24, -1.6, 0x24364f, 0], [-26, 1.6, 0x6d7785, Math.PI]].forEach(([x, z, c, r]) => {
-  const car = makeCar(c);
+[[-16, -1.6, 0xb8242b, 0], [12, 1.6, 0xe9edf3, Math.PI], [24, -1.6, 0x24364f, 0], [-26, 1.6, 0x6d7785, Math.PI]].forEach(([x, z, c, r], i) => {
+  const car = makeCar(c, { model: ['chevrolet-astra', 'renault-duster', 'ford-focus', 'chevrolet-astra'][i] });
   car.position.set(x, 0, z);
   car.rotation.y = r;
   scene.add(car);
@@ -1494,6 +1516,133 @@ function lighting() {
 }
 
 // ======================================================================================
+// assets reales (assets/agentes): autos .glb (CC BY 4.0), props y texturas PBR de Poly Haven (CC0),
+// HDRI para reflejos. Mientras cargan se ve la versión procedural.
+// ======================================================================================
+const ASSET = '../../assets/agentes/';
+const gltfLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder); // los autos vienen comprimidos
+const texLoader = new THREE.TextureLoader();
+const loadGLTF = (url) => new Promise((res, rej) => gltfLoader.load(url, res, undefined, rej));
+const modelCache = new Map();
+const model = (url) => {
+  if (!modelCache.has(url)) modelCache.set(url, loadGLTF(url).then((g) => g.scene));
+  return modelCache.get(url);
+};
+
+// copia del modelo con el lado largo en X, apoyada en el piso y centrada
+function normalized(src, length, { alongX = true } = {}) {
+  const inner = src.clone(true);
+  const wrap = new THREE.Group();
+  wrap.add(inner);
+  let b3 = new THREE.Box3().setFromObject(inner);
+  let size = b3.getSize(new THREE.Vector3());
+  if (alongX && size.z > size.x) inner.rotation.y = Math.PI / 2;
+  inner.updateMatrixWorld(true);
+  b3 = new THREE.Box3().setFromObject(inner);
+  size = b3.getSize(new THREE.Vector3());
+  const c = b3.getCenter(new THREE.Vector3());
+  const k = length / Math.max(size.x, size.z);
+  inner.scale.multiplyScalar(k);
+  inner.position.set(-c.x * k, -b3.min.y * k, -c.z * k);
+  inner.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      o.receiveShadow = true;
+    }
+  });
+  return wrap;
+}
+
+function pbr(name, { repeat = [1, 1], normal = true } = {}) {
+  const t = (suffix, srgb) => {
+    const x = texLoader.load(`${ASSET}tex/${name}_${suffix}.jpg`);
+    x.wrapS = x.wrapT = THREE.RepeatWrapping;
+    x.repeat.set(...repeat);
+    x.anisotropy = 8;
+    if (srgb) x.colorSpace = THREE.SRGBColorSpace;
+    return x;
+  };
+  return { map: t('diff', true), normalMap: normal ? t('nor', false) : null, roughnessMap: name.includes('corrugated') ? null : t('arm', false) };
+}
+
+function loadAssets() {
+  // HDRI de estudio para reflejos de pintura y metal
+  new HDRLoader().load(`${ASSET}env/studio_small_09_1k.hdr`, (hdr) => {
+    hdr.mapping = THREE.EquirectangularReflectionMapping;
+    scene.environment = pmrem.fromEquirectangular(hdr).texture;
+    hdr.dispose();
+    lighting();
+  });
+  // pisos, calle y paredes con texturas reales
+  const conc = pbr('concrete_floor_02', { repeat: [3, 2] });
+  for (const m of floorMats) Object.assign(m, conc, { color: new THREE.Color(0xe2e5ea), roughness: 1, needsUpdate: true });
+  const asph = pbr('asphalt_02', { repeat: [30, 1.5], normal: false });
+  Object.assign(roadMat, asph, { color: new THREE.Color(0x8a8e94), roughness: 1, needsUpdate: true });
+  const iron = pbr('corrugated_iron_02', { repeat: [4, 1.4] });
+  for (const m of wallMats) Object.assign(m, iron, { color: new THREE.Color(0xc4cad2), roughness: 0.55, metalness: 0.35, needsUpdate: true });
+
+  // autos
+  for (const slot of carSlots) {
+    model(`${ASSET}cars/${slot.model}.glb`)
+      .then((src) => {
+        const car = normalized(src, 4.4);
+        for (const c of slot.g.children) c.visible = false;
+        slot.g.add(car);
+      })
+      .catch((e) => console.warn('[agentes] auto', slot.model, e?.message || e));
+  }
+  // cajas de cartón: misma malla PBR escalada a cada caja
+  model(`${ASSET}props/cardboard_box_01/cardboard_box_01.gltf`)
+    .then((src) => {
+      let srcMesh = null;
+      src.traverse((o) => o.isMesh && !srcMesh && (srcMesh = o));
+      if (!srcMesh) return;
+      const g0 = srcMesh.geometry.clone();
+      g0.computeBoundingBox();
+      const bb = g0.boundingBox;
+      const sz = bb.getSize(new THREE.Vector3());
+      const c = bb.getCenter(new THREE.Vector3());
+      g0.translate(-c.x, -c.y, -c.z);
+      g0.scale(1 / sz.x, 1 / sz.y, 1 / sz.z);
+      const cache = new Map();
+      toCrate = (m) => {
+        const p = m.geometry.parameters;
+        if (!p?.width) return;
+        const key = `${p.width.toFixed(2)}|${p.height.toFixed(2)}|${p.depth.toFixed(2)}`;
+        if (!cache.has(key)) cache.set(key, g0.clone().scale(p.width, p.height, p.depth));
+        m.geometry = cache.get(key);
+        m.material = srcMesh.material;
+      };
+      for (const m of crates) toCrate(m);
+    })
+    .catch(() => {});
+  // props sueltos
+  const place = (name, len, at, parent = scene, rotY = 0) =>
+    model(`${ASSET}props/${name}/${name}.gltf`)
+      .then((src) => {
+        const o = normalized(src, len, { alongX: false });
+        o.position.copy(at);
+        o.rotation.y = rotY;
+        parent.add(o);
+        return o;
+      })
+      .catch(() => {});
+  for (const slot of propSlots) {
+    slot.updateMatrixWorld(true);
+    const at = new THREE.Vector3();
+    slot.getWorldPosition(at);
+    at.y = 0.12;
+    place(slot.userData.prop, 0.75, at).then((o) => o && (slot.visible = false));
+  }
+  for (const b of BUILDINGS) {
+    const z = b.front + b.dir * 0.7;
+    place('barrel_03', 0.6, new THREE.Vector3(b.cx + BW / 2 - 0.6, 0.12, z));
+    place('barrel_03', 0.6, new THREE.Vector3(b.cx + BW / 2 - 1.25, 0.12, z));
+  }
+}
+loadAssets();
+
+// ======================================================================================
 // loop, vista, interacción
 // ======================================================================================
 let visible = false;
@@ -1684,6 +1833,7 @@ function setView(v) {
 window.setView = setView;
 window.vxTaller = {
   ship: (id, kind = 'test', detail = '') => shipFor(id, kind, detail),
+  ships: () => [...ships.values()].map((x) => ({ x: +x.g.position.x.toFixed(1), z: x.g.position.z, state: x.state, boxes: x.boxes, vis: x.g.visible, inScene: !!x.g.parent })),
   shipDone: (id) => ships.get(id) && (ships.get(id).done = true),
   debug: () => [...agents.values()].map((v) => ({ id: v.id, x: +v.root.position.x.toFixed(2), z: +v.root.position.z.toFixed(2), route: v.route, st: v.station, b: v.building, leaving: v.leaving, exiting: v.exiting })),
   setHour: (h) => {
