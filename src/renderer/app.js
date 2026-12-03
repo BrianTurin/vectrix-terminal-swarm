@@ -172,16 +172,18 @@ function addSession(meta, { focus = true } = {}) {
 async function newSession(cwd, name) {
   const size = termSize();
   const meta = await vx.create({ cwd, name, ...size });
-  addSession(meta, { focus: false });
+  const s = addSession(meta, { focus: false });
   select(meta.id);
+  // el enjambre arma la pantalla nueva
+  if (s.el) window.vxSwarm?.build(s.el, $('btn-new'));
 }
 
-async function resume(id) {
+async function resume(id, { focus = true } = {}) {
   const s = S.get(id);
   if (!s || s.meta.running) return;
   s.pending = [];
   makeTerm(s);
-  select(id);
+  if (focus) select(id);
   fitActive();
   const meta = await vx.resume(id, { cols: s.term.cols, rows: s.term.rows });
   Object.assign(s.meta, meta, { running: true });
@@ -209,6 +211,7 @@ async function closeOrRemove(id) {
 function select(id) {
   if (!S.has(id)) return;
   activeId = id;
+  vx.setActive(id);
   const s = S.get(id);
   s.attention = false;
   for (const x of S.values()) x.el?.classList.toggle('active', x.meta.id === id);
@@ -575,7 +578,16 @@ document.querySelector('.titlebar').addEventListener('dblclick', (e) => {
       s.term.write(buf, () => (s.replaying = false));
     }
   }
-  if (order.length) select(order[0]);
+  const saved = await vx.getActive();
+  if (order.length) select(S.has(saved) ? saved : order[0]);
   render();
+  // reabrir las sesiones que estaban abiertas cuando la app se cerró o la PC se cayó
+  const reopen = list.filter((m) => m.open && !m.running).map((m) => m.id);
+  if (S.has(saved) && reopen.includes(saved)) reopen.unshift(...reopen.splice(reopen.indexOf(saved), 1));
+  for (const id of reopen) {
+    await resume(id, { focus: id === activeId });
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  if (activeId) select(activeId);
   $('sb-clock').textContent = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
 })();

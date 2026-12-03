@@ -18,12 +18,20 @@ const sessions = new Map();
 let win;
 
 // ---------- persistencia ----------
+// sessions.json: { sessions: [...], active }. Cada sesión recuerda si estaba abierta (open)
+// para reabrirla sola si la app se cerró o la PC se cayó.
+let activeId = null;
+let quitting = false;
+
 function loadStore() {
-  try {
-    return JSON.parse(fs.readFileSync(STORE(), 'utf8'));
-  } catch {
-    return [];
+  for (const f of [STORE(), STORE() + '.bak']) {
+    try {
+      const data = JSON.parse(fs.readFileSync(f, 'utf8'));
+      if (Array.isArray(data)) return { sessions: data, active: null }; // formato viejo
+      if (data && Array.isArray(data.sessions)) return data;
+    } catch {}
   }
+  return { sessions: [], active: null };
 }
 
 function saveStore() {
@@ -35,9 +43,24 @@ function saveStore() {
     title: meta.title || '',
     createdAt: meta.createdAt,
     lastActivity: meta.lastActivity,
+    open: !!meta.running,
   }));
-  fs.mkdirSync(path.dirname(STORE()), { recursive: true });
-  fs.writeFileSync(STORE(), JSON.stringify(list, null, 2));
+  // escritura atómica: tmp + fsync + rename, y copia de la versión anterior
+  // (un corte de luz en medio de la escritura no puede dejar el archivo roto)
+  const file = STORE();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp`;
+  const fd = fs.openSync(tmp, 'w');
+  try {
+    fs.writeSync(fd, JSON.stringify({ sessions: list, active: activeId }, null, 2));
+    fs.fsyncSync(fd);
+  } finally {
+    fs.closeSync(fd);
+  }
+  try {
+    fs.copyFileSync(file, `${file}.bak`);
+  } catch {}
+  fs.renameSync(tmp, file);
 }
 
 // ¿Claude ya escribió la conversación a disco? (si no, --resume falla)
@@ -79,15 +102,16 @@ function spawnClaude(meta, { cols = 120, rows = 34 } = {}) {
     meta.lastActivity = Date.now();
     entry.buffer += data;
     if (entry.buffer.length > BUFFER_MAX) entry.buffer = entry.buffer.slice(-BUFFER_MAX);
-    win?.webContents.send('pty:data', meta.id, data);
+    send('pty:data', meta.id, data);
   });
   proc.onExit(({ exitCode }) => {
     if (entry.proc !== proc) return;
     entry.proc = null;
     meta.running = false;
     meta.exitCode = exitCode;
-    win?.webContents.send('pty:exit', meta.id, exitCode);
-    saveStore();
+    send('pty:exit', meta.id, exitCode);
+    // al salir de la app las sesiones mueren, pero tienen que quedar marcadas como abiertas
+    if (!quitting) saveStore();
   });
   return publicMeta(meta);
 }
@@ -194,6 +218,15 @@ ipcMain.handle('sessions:reorder', (_e, ids) => {
   saveStore();
 });
 
+ipcMain.handle('ui:get-active', () => activeId);
+ipcMain.on('ui:set-active', (_e, id) => {
+  if (activeId === id || !sessions.has(id)) return;
+  activeId = id;
+  try {
+    saveStore();
+  } catch {}
+});
+
 ipcMain.on('pty:write', (_e, id, data) => sessions.get(id)?.proc?.write(data));
 ipcMain.on('pty:resize', (_e, id, cols, rows) => {
   try {
@@ -202,6 +235,82 @@ ipcMain.on('pty:resize', (_e, id, cols, rows) => {
 });
 
 ipcMain.on('home', (e) => (e.returnValue = HOME));
+
+// ---------- palabras del túnel de la intro ----------
+// Clientes/concesionarios e hitos propios van en un archivo local (no se versiona):
+//   ~/.config/vectrix-console/intro.json  →  { "clientes": [], "hitos": [], "marcas": [] }
+const INTRO_CFG = process.env.VX_INTRO_WORDS || path.join(HOME, '.config', 'vectrix-console', 'intro.json');
+const MARCAS = [
+  'Toyota', 'Volkswagen', 'Ford', 'Chevrolet', 'Fiat', 'Renault', 'Peugeot', 'Citroën', 'Jeep', 'RAM',
+  'Nissan', 'Honda', 'Hyundai', 'Kia', 'BYD', 'Mercedes-Benz', 'BMW', 'Audi', 'Chery', 'Haval',
+  'Mitsubishi', 'Suzuki', 'DS', 'Iveco', 'Volvo', 'Subaru', 'Mazda', 'Dodge', 'Porsche', 'Land Rover',
+  'Jaguar', 'Mini', 'Alfa Romeo', 'Lexus', 'Geely', 'JAC', 'GWM', 'Tesla',
+];
+// logos: ~/.config/vectrix-console/logos/<nombre>.(png|svg|webp|jpg), matcheados por nombre
+// (o explícitos: { "nombre": "X", "logo": "/ruta/logo.png" })
+const LOGOS_DIR = path.join(path.dirname(INTRO_CFG), 'logos');
+const slug = (x) =>
+  String(x)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '');
+const MIME = { '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg' };
+function logoIndex() {
+  const idx = new Map();
+  try {
+    for (const f of fs.readdirSync(LOGOS_DIR)) {
+      const ext = path.extname(f).toLowerCase();
+      if (MIME[ext]) idx.set(slug(path.basename(f, ext)), path.join(LOGOS_DIR, f));
+    }
+  } catch {}
+  return idx;
+}
+function dataUrl(file) {
+  try {
+    const ext = path.extname(file).toLowerCase();
+    if (!MIME[ext] || fs.statSync(file).size > 400 * 1024) return null;
+    return `data:${MIME[ext]};base64,${fs.readFileSync(file).toString('base64')}`;
+  } catch {
+    return null;
+  }
+}
+
+function introWords() {
+  let cfg = {};
+  try {
+    cfg = JSON.parse(fs.readFileSync(INTRO_CFG, 'utf8'));
+  } catch {}
+  const logos = logoIndex();
+  // cada entrada: "Nombre" o { nombre, logo } → { text, logo? }
+  const arr = (v) =>
+    (Array.isArray(v) ? v : [])
+      .map((x) => (typeof x === 'string' ? { nombre: x } : x))
+      .filter((x) => x && typeof x.nombre === 'string' && x.nombre.trim())
+      .map((x) => {
+        const file = x.logo ? path.resolve(path.dirname(INTRO_CFG), x.logo) : logos.get(slug(x.nombre));
+        return { text: x.nombre.trim(), logo: file ? dataUrl(file) : null };
+      });
+  let hitos = arr(cfg.hitos).map((h) => h.text);
+  // sin hitos propios: se toman las novedades del producto (frontend-admin) si el repo está
+  const nov = path.join(REPOS_DIR, 'vectra', 'frontend-admin', 'apps', 'web', 'src', 'entities', 'novedad', 'model', 'novedades.json');
+  if (!hitos.length) {
+    try {
+      hitos = JSON.parse(fs.readFileSync(nov, 'utf8'))
+        .filter((n) => n.tipo === 'feature')
+        .map((n) => n.titulo?.es)
+        .filter(Boolean);
+    } catch {}
+  }
+  return {
+    clientes: arr(cfg.clientes),
+    hitos,
+    marcas: arr(cfg.marcas?.length ? cfg.marcas : MARCAS),
+    firma: typeof cfg.firma === 'string' ? cfg.firma : 'ARTEKIUM',
+  };
+}
+ipcMain.on('intro:words', (e) => (e.returnValue = introWords()));
 ipcMain.handle('folders:suggested', () => suggestedFolders());
 ipcMain.handle('folders:pick', async () => {
   const r = await dialog.showOpenDialog(win, {
@@ -215,21 +324,27 @@ ipcMain.on('notify', (_e, id, title, body) => {
   if (win?.isFocused()) return;
   const n = new Notification({ title, body, icon: ICON, silent: false });
   n.on('click', () => {
+    if (!win) return;
     win.show();
     win.focus();
-    win.webContents.send('session:focus', id);
+    send('session:focus', id);
   });
   n.show();
 });
 
-ipcMain.on('win:minimize', () => win.minimize());
-ipcMain.on('win:maximize', () => (win.isMaximized() ? win.unmaximize() : win.maximize()));
-ipcMain.on('win:close', () => win.close());
+ipcMain.on('win:minimize', () => win?.minimize());
+ipcMain.on('win:maximize', () => win && (win.isMaximized() ? win.unmaximize() : win.maximize()));
+ipcMain.on('win:close', () => win?.close());
 ipcMain.on('open-external', (_e, url) => {
   if (/^https?:\/\//.test(url)) shell.openExternal(url);
 });
 
 // ---------- ventana ----------
+// enviar al renderer solo si la ventana sigue viva (las pty pueden emitir mientras se cierra)
+function send(channel, ...args) {
+  if (!win || win.isDestroyed() || win.webContents.isDestroyed()) return;
+  win.webContents.send(channel, ...args);
+}
 const ICON = path.join(__dirname, '..', 'assets', 'icon.png');
 
 function createWindow() {
@@ -239,6 +354,7 @@ function createWindow() {
     minWidth: 900,
     minHeight: 560,
     frame: false,
+    show: false,
     backgroundColor: '#07090d',
     title: 'Vectrix Console',
     icon: fs.existsSync(ICON) ? nativeImage.createFromPath(ICON) : undefined,
@@ -247,18 +363,35 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      autoplayPolicy: 'no-user-gesture-required',
     },
   });
   win.removeMenu();
-  win.loadFile(path.join(__dirname, 'renderer', 'index.html'));
+  // arranca maximizada
+  win.once('ready-to-show', () => {
+    win.maximize();
+    win.show();
+  });
+  win.webContents.on('did-finish-load', () => send('win:state', win.isMaximized()));
+  const intro = !process.env.VX_NO_INTRO && (!process.env.VX_SHOT || process.env.VX_INTRO);
+  win.loadFile(path.join(__dirname, 'renderer', 'index.html'), {
+    query: { intro: intro ? '1' : '0', mute: process.env.VX_INTRO_MUTE ? '1' : '0' },
+  });
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (/^https?:\/\//.test(url)) shell.openExternal(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  win.on('maximize', () => win.webContents.send('win:state', true));
-  win.on('unmaximize', () => win.webContents.send('win:state', false));
+  win.on('closed', () => {
+    win = null;
+  });
+  win.on('maximize', () => send('win:state', true));
+  win.on('unmaximize', () => send('win:state', false));
 
+  // VX_LOG=1 => consola del renderer a stdout (diagnóstico)
+  if (process.env.VX_LOG || process.env.VX_SHOT) {
+    win.webContents.on('console-message', (e, _lvl, msg) => console.log('[renderer]', e.message ?? msg));
+  }
   // VX_SHOT=/ruta.png => captura tras cargar y sale (para pruebas)
   if (process.env.VX_SHOT) {
     win.webContents.on('did-finish-load', () =>
@@ -285,14 +418,24 @@ app.on('second-instance', () => {
 });
 
 app.whenReady().then(() => {
-  for (const m of loadStore()) {
+  const store = loadStore();
+  for (const m of store.sessions) {
     sessions.set(m.id, { meta: { ...m, running: false, exitCode: null }, proc: null });
   }
+  activeId = sessions.has(store.active) ? store.active : null;
+  // guardado periódico (título, última actividad) por si la PC se cae
+  setInterval(() => {
+    try {
+      saveStore();
+    } catch {}
+  }, 20000);
   createWindow();
 });
 
 app.on('before-quit', () => {
+  if (quitting) return;
   saveStore();
+  quitting = true;
   for (const { proc } of sessions.values()) proc?.kill();
 });
 app.on('window-all-closed', () => app.quit());

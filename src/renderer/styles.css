@@ -427,3 +427,13 @@ kbd {
 .hint { font-size: 11px; color: var(--faint); }
 
 @media (max-width: 1200px) { :root { --sidebar-w: 260px; } }
+
+/* enjambre que arma las terminales nuevas */
+.swarm-canvas { position: fixed; inset: 0; width: 100vw; height: 100vh; z-index: 900; pointer-events: none; }
+.term.swarm-hidden { opacity: 0; }
+.term.swarm-reveal { animation: vx-materialize 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+@keyframes vx-materialize {
+  0% { clip-path: inset(0 0 100% 0); filter: brightness(2.2) saturate(1.4); box-shadow: 0 0 40px rgba(80, 160, 255, 0.6); }
+  60% { clip-path: inset(0 0 0 0); filter: brightness(1.4); }
+  100% { clip-path: inset(0 0 0 0); filter: none; }
+}

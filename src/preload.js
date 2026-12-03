@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('vx', {
   reorder: (ids) => ipcRenderer.invoke('sessions:reorder', ids),
   write: (id, data) => ipcRenderer.send('pty:write', id, data),
   resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
+  getActive: () => ipcRenderer.invoke('ui:get-active'),
+  setActive: (id) => ipcRenderer.send('ui:set-active', id),
   suggested: () => ipcRenderer.invoke('folders:suggested'),
   pickFolder: () => ipcRenderer.invoke('folders:pick'),
   notify: (id, title, body) => ipcRenderer.send('notify', id, title, body),
@@ -21,6 +23,7 @@ contextBridge.exposeInMainWorld('vx', {
     close: () => ipcRenderer.send('win:close'),
   },
   home: ipcRenderer.sendSync('home'),
+  introWords: () => ipcRenderer.sendSync('intro:words'),
   on: (channel, fn) => {
     const allowed = ['pty:data', 'pty:exit', 'session:focus', 'win:state'];
     if (!allowed.includes(channel)) return;
