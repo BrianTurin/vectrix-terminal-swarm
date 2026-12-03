@@ -17,7 +17,10 @@ App de escritorio (Electron + xterm.js + node-pty) con un listado de sesiones de
 - **Enjambre**: al crear una terminal, un enjambre de nano-drones sale del botón "+" y arma la pantalla.
 - **Rama git** de cada sesión (soporta worktrees).
 - **Carpetas sugeridas**: detecta repos y worktrees en `~/repositories`.
-- Dark mode con branding Vectrix, fuentes Roboto + JetBrains Mono.
+- **Imágenes de Claude Code**: cada `[Image #N]` muestra la imagen al pasar el mouse y la amplía con un clic (Claude Code sólo escribe el texto; la consola lee la imagen de su carpeta temporal).
+- **Terminal completa**: render por GPU (WebGL), ancho correcto de símbolos y emojis (Unicode 11), links OSC 8, copiado OSC 52 e imágenes sixel/iTerm.
+- **Buscar en la terminal** con `Ctrl+Shift+F`.
+- Dark mode con branding Vectrix (el logo de Claude Code se tapa con el de Vectrix, V de fondo que respira mientras Claude trabaja), fuentes Roboto + JetBrains Mono.
 
 ## Requisitos
 
@@ -59,6 +62,7 @@ Si la instalaste con `git clone`, la consola revisa al arrancar (y cada 6 h) si 
 |---|---|
 | `Ctrl+Shift+T` | Nueva sesión |
 | `Alt+1` … `Alt+9` | Ir a la sesión N |
+| `Ctrl+Shift+F` | Buscar en la terminal (`Enter` siguiente, `Shift+Enter` anterior, `Esc` cerrar) |
 
 ## Configuración
 

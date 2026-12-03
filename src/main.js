@@ -324,6 +324,27 @@ ipcMain.handle('taller:kill', (_e, id) => {
   }
 });
 
+// Imagen pegada en una sesión de Claude Code ([Image #N]): Claude la guarda en
+// <tmp>/claude-<uid>/<cwd con no-alfanuméricos como "-">/<id de sesión>/images/N.<ext>.
+// Sólo se lee de ahí, con id de sesión y número validados; vuelve como data URL (la CSP no deja cargar file://).
+const IMG_EXT = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', webp: 'webp', gif: 'gif' };
+ipcMain.handle('claude:image', (_e, sid, cwd, n) => {
+  if (typeof sid !== 'string' || !/^[0-9a-f-]{36}$/i.test(sid) || typeof cwd !== 'string' || !Number.isInteger(n) || n < 1 || n > 9999) return null;
+  const uid = typeof process.getuid === 'function' ? process.getuid() : '';
+  const proj = cwd.replace(/[^a-zA-Z0-9]/g, '-');
+  for (const tmp of new Set([process.env.CLAUDE_CODE_TMPDIR, os.tmpdir(), '/tmp'].filter(Boolean))) {
+    const dir = path.join(tmp, `claude-${uid}`, proj, sid, 'images');
+    for (const [ext, mime] of Object.entries(IMG_EXT)) {
+      try {
+        const f = path.join(dir, `${n}.${ext}`);
+        if (fs.statSync(f).size > 25e6) return null;
+        return `data:image/${mime};base64,${fs.readFileSync(f).toString('base64')}`;
+      } catch {}
+    }
+  }
+  return null;
+});
+
 ipcMain.on('open-external', (_e, url) => {
   if (/^https?:\/\//.test(url)) shell.openExternal(url);
 });

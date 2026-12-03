@@ -94,12 +94,29 @@ function makeTerm(s) {
     scrollback: 20000,
     allowProposedApi: true,
     macOptionIsMeta: true,
-    theme: XTERM_THEME,
+    // fondo transparente: se ve la grilla y la V de .term (con WebGL hace falta allowTransparency)
+    allowTransparency: true,
+    theme: { ...XTERM_THEME, background: '#00000000' },
+    // links OSC 8 que emite Claude Code (docs, PRs, etc.)
+    linkHandler: { activate: (_e, uri) => vx.openExternal(uri) },
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, url) => vx.openExternal(url)));
+  // ancho correcto de símbolos y emojis que usa Claude Code (⏺ ✻ ⎿ …)
+  term.loadAddon(new Unicode11Addon.Unicode11Addon());
+  term.unicode.activeVersion = '11';
+  // OSC 52: lo que Claude copia llega al portapapeles
+  term.loadAddon(new ClipboardAddon.ClipboardAddon());
+  // imágenes sixel / iTerm (herramientas que sí mandan imágenes a la terminal)
+  try {
+    term.loadAddon(new ImageAddon.ImageAddon({ sixelSupport: true, iipSupport: true }));
+  } catch {}
+  const search = new SearchAddon.SearchAddon();
+  term.loadAddon(search);
   term.open(el);
+  loadWebgl(term);
+  registerImageLinks(term, s);
 
   term.onData((d) => {
     vx.write(s.meta.id, d);
@@ -148,10 +165,175 @@ function makeTerm(s) {
 
   s.term = term;
   s.fit = fit;
+  s.search = search;
   s.el = el;
   maskClaudeLogo(term);
   for (const chunk of s.pending.splice(0)) term.write(chunk);
 }
+
+// Render por GPU. Si el contexto WebGL se pierde (o no hay), xterm vuelve solo al render DOM.
+function loadWebgl(term) {
+  try {
+    const gl = new WebglAddon.WebglAddon();
+    gl.onContextLoss(() => gl.dispose());
+    term.loadAddon(gl);
+  } catch {}
+}
+
+// ---------- imágenes de Claude Code: [Image #N] ----------
+// Claude Code sólo escribe el texto; la imagen está en su carpeta temporal (la lee main).
+const imgCache = new Map(); // "sid:n" -> Promise<dataURL|null>
+function claudeImage(s, n) {
+  const sid = s.meta.claudeSessionId;
+  if (!sid) return Promise.resolve(null);
+  const k = `${sid}:${n}`;
+  if (!imgCache.has(k)) imgCache.set(k, vx.claudeImage(sid, s.meta.cwd, n).catch(() => null));
+  return imgCache.get(k);
+}
+const imgPop = document.createElement('div');
+imgPop.className = 'img-pop';
+imgPop.hidden = true;
+document.body.appendChild(imgPop);
+let imgPopFor = null;
+function showImgPop(s, n, ev) {
+  imgPopFor = `${s.meta.id}:${n}`;
+  const key = imgPopFor;
+  claudeImage(s, n).then((url) => {
+    if (imgPopFor !== key) return;
+    imgPop.innerHTML = url ? `<img src="${url}" alt=""><span>Imagen #${n} · clic para ampliar</span>` : `<span>Imagen #${n} no disponible</span>`;
+    imgPop.hidden = false;
+    const pad = 16, w = Math.min(480, innerWidth - 2 * pad);
+    imgPop.style.left = `${Math.min(ev.clientX + 14, innerWidth - w - pad)}px`;
+    imgPop.style.top = `${ev.clientY + 18 + 380 > innerHeight ? Math.max(pad, ev.clientY - 380) : ev.clientY + 18}px`;
+  });
+}
+function hideImgPop() {
+  imgPopFor = null;
+  imgPop.hidden = true;
+}
+function openImgBox(s, n) {
+  hideImgPop();
+  claudeImage(s, n).then((url) => {
+    if (!url) return;
+    const box = document.createElement('div');
+    box.className = 'img-box';
+    box.innerHTML = `<img src="${url}" alt=""><span>Imagen #${n} · Esc para cerrar</span>`;
+    const close = () => {
+      box.remove();
+      removeEventListener('keydown', onKey, true);
+      s.term?.focus();
+    };
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        close();
+      }
+    };
+    box.addEventListener('click', close);
+    addEventListener('keydown', onKey, true);
+    document.body.appendChild(box);
+  });
+}
+function registerImageLinks(term, s) {
+  term.registerLinkProvider({
+    provideLinks(y, cb) {
+      const line = term.buffer.active.getLine(y - 1);
+      if (!line) return cb(undefined);
+      // texto por celda: así las columnas coinciden aunque haya caracteres anchos antes
+      let text = '';
+      const cols = [];
+      for (let x = 0; x < line.length; x++) {
+        const ch = line.getCell(x)?.getChars() || '';
+        if (!ch && line.getCell(x)?.getWidth() === 0) continue;
+        for (const c of ch || ' ') {
+          text += c;
+          cols.push(x);
+        }
+      }
+      const out = [];
+      for (const m of text.matchAll(/\[Image #(\d+)\]/g)) {
+        const n = +m[1];
+        out.push({
+          range: { start: { x: cols[m.index] + 1, y }, end: { x: cols[m.index + m[0].length - 1] + 1, y } },
+          text: m[0],
+          decorations: { underline: true, pointerCursor: true },
+          hover: (ev) => showImgPop(s, n, ev),
+          leave: hideImgPop,
+          activate: () => openImgBox(s, n),
+        });
+      }
+      cb(out.length ? out : undefined);
+    },
+  });
+}
+
+// ---------- buscar en la terminal activa (Ctrl+Shift+F) ----------
+const SEARCH_DECO = {
+  matchBackground: '#24456e',
+  matchBorder: '#3f7fd6',
+  matchOverviewRuler: '#5c9cf0',
+  activeMatchBackground: '#3f7fd6',
+  activeMatchBorder: '#86b8ff',
+  activeMatchColorOverviewRuler: '#86b8ff',
+};
+const sbar = document.createElement('div');
+sbar.className = 'term-search';
+sbar.hidden = true;
+sbar.innerHTML = '<input type="text" placeholder="buscar…" spellcheck="false"><span class="ts-count"></span><button data-d="-1" title="Anterior (Shift+Enter)">↑</button><button data-d="1" title="Siguiente (Enter)">↓</button><button data-x title="Cerrar (Esc)">✕</button>';
+document.body.appendChild(sbar);
+const sInput = sbar.querySelector('input');
+let sCountSub = null;
+function runSearch(dir = 1) {
+  const s = S.get(activeId);
+  if (!s?.search) return;
+  const q = sInput.value;
+  if (!q) {
+    s.search.clearDecorations();
+    sbar.querySelector('.ts-count').textContent = '';
+    return;
+  }
+  const opts = { decorations: SEARCH_DECO, incremental: dir === 0 };
+  dir < 0 ? s.search.findPrevious(q, opts) : s.search.findNext(q, opts);
+}
+function openSearch() {
+  const s = S.get(activeId);
+  if (!s?.search) return;
+  sCountSub?.dispose();
+  sCountSub = s.search.onDidChangeResults(({ resultIndex, resultCount }) => {
+    sbar.querySelector('.ts-count').textContent = resultCount ? `${resultIndex + 1}/${resultCount}` : 'sin resultados';
+  });
+  const sel = s.term.getSelection();
+  if (sel && !sel.includes('\n')) sInput.value = sel;
+  sbar.hidden = false;
+  sInput.focus();
+  sInput.select();
+  if (sInput.value) runSearch(0);
+}
+function closeSearch() {
+  sbar.hidden = true;
+  sCountSub?.dispose();
+  sCountSub = null;
+  const s = S.get(activeId);
+  s?.search?.clearDecorations();
+  s?.term?.focus();
+}
+sInput.addEventListener('input', () => runSearch(0));
+sInput.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    runSearch(e.shiftKey ? -1 : 1);
+  } else if (e.key === 'Escape') {
+    e.preventDefault();
+    closeSearch();
+  }
+});
+sbar.addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  if (b.dataset.x !== undefined) closeSearch();
+  else runSearch(+b.dataset.d);
+});
 
 // Tapa el logo de Claude Code (3 filas de bloques a la izquierda de "Claude Code")
 // con el isologo de Vectrix. Claude Code no deja cambiarlo; acá sólo se cubre.
@@ -264,6 +446,8 @@ async function closeOrRemove(id) {
 function select(id) {
   if (!S.has(id)) return;
   window.vxExt?.close();
+  if (!sbar.hidden && activeId !== id) closeSearch();
+  hideImgPop();
   activeId = id;
   vx.setActive(id);
   const s = S.get(id);
@@ -588,7 +772,7 @@ $('empty-new').onclick = openModal;
 
 // ---------- atajos ----------
 function isAppShortcut(e) {
-  if (e.ctrlKey && e.shiftKey && (e.code === 'KeyT' || e.code === 'KeyW')) return true;
+  if (e.ctrlKey && e.shiftKey && (e.code === 'KeyT' || e.code === 'KeyW' || e.code === 'KeyF')) return true;
   if (e.ctrlKey && (e.key === 'Tab' || e.key === 'PageUp' || e.key === 'PageDown')) return true;
   if (e.altKey && !e.ctrlKey && /^Digit[1-9]$/.test(e.code)) return true;
   if (e.ctrlKey && e.shiftKey && e.code === 'Enter') return true;
@@ -609,6 +793,7 @@ window.addEventListener(
     e.preventDefault();
     e.stopPropagation();
     if (e.ctrlKey && e.shiftKey && e.code === 'KeyT') openModal();
+    else if (e.ctrlKey && e.shiftKey && e.code === 'KeyF') openSearch();
     else if (e.ctrlKey && e.shiftKey && e.code === 'KeyW') activeId && closeOrRemove(activeId);
     else if (e.ctrlKey && (e.key === 'Tab' || e.key === 'PageUp' || e.key === 'PageDown'))
       cycle(e.key === 'PageUp' || (e.key === 'Tab' && e.shiftKey) ? -1 : 1);

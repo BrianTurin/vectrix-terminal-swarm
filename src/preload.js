@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld('vx', {
   notify: (id, title, body) => ipcRenderer.send('notify', id, title, body),
   openExternal: (url) => ipcRenderer.send('open-external', url),
   openPath: (p) => ipcRenderer.send('open-path', p),
+  claudeImage: (sid, cwd, n) => ipcRenderer.invoke('claude:image', sid, cwd, n),
   killExternal: (id) => ipcRenderer.invoke('taller:kill', id),
   win: {
     minimize: () => ipcRenderer.send('win:minimize'),
