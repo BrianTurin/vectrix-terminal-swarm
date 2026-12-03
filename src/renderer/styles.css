@@ -465,6 +465,13 @@ body.view-taller .stage-head, body.view-taller .terminals, body.view-taller .emp
 .taller-labels { position: absolute; inset: 0; cursor: grab; }
 .taller-labels:active { cursor: grabbing; }
 .vx-tag { display: flex; flex-direction: column; align-items: center; gap: 4px; pointer-events: auto; cursor: pointer; transform-origin: bottom center; }
+.vx-tag-in { display: flex; flex-direction: column; align-items: center; gap: 4px; position: relative; }
+/* etiqueta levantada por el anti-solapamiento: palito hacia su robot */
+.vx-tag.stacked .vx-tag-in::after {
+  content: ''; position: absolute; left: 50%; top: 100%; width: 1px; height: var(--stem, 0px);
+  background: linear-gradient(rgba(127, 182, 255, 0.55), rgba(127, 182, 255, 0));
+  pointer-events: none;
+}
 .vx-name {
   display: flex; align-items: center; gap: 6px; padding: 2px 9px 2px 7px; border-radius: 10px;
   background: rgba(6, 10, 18, 0.82); border: 1px solid rgba(110, 160, 230, 0.35);

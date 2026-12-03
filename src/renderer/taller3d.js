@@ -247,10 +247,10 @@ for (let i = 0; i < 40; i++) {
 // ======================================================================================
 // autos
 // ======================================================================================
-const carSlots = []; // { g, model }: el auto procedural se reemplaza por el modelo .glb al cargar
+const carSlots = []; // { g, model, paint }: el auto procedural se reemplaza por el modelo .glb al cargar
 function makeCar(color, { glassy = true, model = null } = {}) {
   const g = new THREE.Group();
-  if (model) carSlots.push({ g, model });
+  if (model) carSlots.push({ g, model, color });
   const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.6, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.06 });
   const side = new THREE.Shape();
   side.moveTo(-2.2, 0.28);
@@ -501,40 +501,206 @@ function showroom(p, x, z) {
   c2.scale.setScalar(0.0001); // reservado; se muestra solo si entra
 }
 
+// Vex de PartScope: la cabeza-chip flotante con visor, ojos que parpadean, antena con chispa, la V en
+// la frente, bornes y su mate de aceite. Ayudan a los robots grandes (una por robot trabajando + una
+// por subagente) y manejan el autoelevador.
+const VM = {
+  head: new THREE.MeshPhysicalMaterial({ color: 0x3a4454, metalness: 0.55, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.12 }),
+  visor: new THREE.MeshPhysicalMaterial({ color: 0x05080e, roughness: 0.06, metalness: 0.3, clearcoat: 1 }),
+  silver: new THREE.MeshStandardMaterial({ color: 0xc9d1dc, metalness: 0.85, roughness: 0.25 }),
+  eye: glow(0xe6edf7, 2.2),
+  spark: glow(0xe6edf7, 3),
+  drop: glow(0xf2b84b, 1.6),
+  thrust: glow(0x5fd4ff, 2),
+};
+function makeMiniVex() {
+  const g = new THREE.Group();
+  const body = new THREE.Group();
+  g.add(body);
+  rbox(0.4, 0.35, 0.3, 0.1, VM.head, 0, 0, 0, body);
+  rbox(0.32, 0.13, 0.04, 0.06, VM.visor, 0, -0.03, 0.15, body);
+  const eyes = [-0.065, 0.065].map((x) => rbox(0.045, 0.07, 0.02, 0.02, VM.eye, x, -0.03, 0.172, body));
+  for (const sd of [-1, 1]) box(0.012, 0.06, 0.01, VM.silver, sd * 0.017, 0.1, 0.152, body).rotation.z = sd * 0.38;
+  cyl(0.008, 0.008, 0.1, VM.silver, 0, 0.22, 0, body);
+  const spark = sph(0.022, VM.spark, 0, 0.28, 0, body);
+  for (const sd of [-1, 1]) rbox(0.04, 0.12, 0.08, 0.018, VM.silver, sd * 0.215, -0.02, 0, body);
+  box(0.06, 0.012, 0.01, VM.silver, 0, -0.125, 0.152, body);
+  const hand = rbox(0.07, 0.07, 0.07, 0.03, VM.silver, 0.26, -0.12, 0.08, body);
+  const mate = new THREE.Group();
+  mate.position.set(-0.26, -0.14, 0.06);
+  body.add(mate);
+  cyl(0.045, 0.035, 0.08, VM.silver, 0, 0, 0, mate);
+  sph(0.016, VM.drop, 0, -0.005, 0.045, mate);
+  cyl(0.004, 0.004, 0.1, VM.silver, 0.02, 0.06, 0, mate).rotation.z = -0.4;
+  const thrust = sph(0.03, VM.thrust, 0, -0.19, 0, body);
+  return { g, body, eyes, spark, hand, mate, thrust, seed: Math.random() * 10, s: 0, dying: false };
+}
+function animMini(m, t, work, float = true) {
+  m.body.position.y = float ? Math.sin(t * 2.2 + m.seed) * 0.04 : 0;
+  const blink = (t + m.seed) % 4 < 0.12;
+  for (const e of m.eyes) e.scale.y = blink ? 0.15 : 1;
+  m.spark.scale.setScalar(0.8 + 0.4 * Math.abs(Math.sin(t * 5 + m.seed)));
+  m.thrust.visible = float;
+  // trabajando: la mano martilla; si no, toma mate (sube derecho, nunca se inclina)
+  m.hand.position.y = -0.12 + (work ? Math.abs(Math.sin(t * 7 + m.seed)) * 0.07 : Math.sin(t * 2 + m.seed) * 0.02);
+  m.hand.position.z = work ? 0.14 : 0.08;
+  const sip = !work && Math.sin(t * 0.7 + m.seed) > 0.85;
+  m.mate.position.y += ((sip ? -0.06 : -0.14) - m.mate.position.y) * 0.1;
+  m.mate.position.x += ((sip ? -0.04 : -0.26) - m.mate.position.x) * 0.1;
+  m.mate.position.z += ((sip ? 0.2 : 0.06) - m.mate.position.z) * 0.1;
+}
+
+function makeForklift() {
+  const fl = new THREE.Group(); // +x = horquillas
+  const Y = M.yellow;
+  const D = M.wallDark;
+  rbox(1.45, 0.32, 0.92, 0.06, Y, -0.08, 0.42, 0, fl); // chasis
+  rbox(0.42, 0.62, 0.94, 0.14, D, -0.62, 0.72, 0, fl); // contrapeso
+  rbox(0.55, 0.3, 0.82, 0.08, Y, -0.32, 0.72, 0, fl); // capó del motor
+  rbox(0.3, 0.08, 0.38, 0.03, M.rubber, -0.1, 0.92, 0, fl); // asiento
+  rbox(0.07, 0.34, 0.38, 0.03, M.rubber, -0.26, 1.08, 0, fl); // respaldo
+  const col = cyl(0.025, 0.025, 0.5, D, 0.28, 0.82, 0, fl);
+  col.rotation.z = 0.45;
+  const sw = cyl(0.12, 0.12, 0.025, M.rubber, 0.18, 1.04, 0, fl, 24);
+  sw.rotation.z = 0.45 + Math.PI / 2;
+  // techo de protección
+  for (const px of [-0.55, 0.42]) for (const pz of [-0.42, 0.42]) box(0.05, 1.45, 0.05, D, px, 1.28, pz, fl);
+  for (const pz of [-0.42, -0.14, 0.14, 0.42]) box(1.02, 0.04, 0.04, D, -0.065, 2.02, pz, fl);
+  box(1.02, 0.04, 0.9, new THREE.MeshStandardMaterial({ color: 0x1b2028, transparent: true, opacity: 0.25 }), -0.065, 2.02, 0, fl);
+  const beacon = sph(0.05, glow(0xff8a1f, 3), -0.5, 2.09, 0, fl);
+  // ruedas (motrices adelante, más grandes)
+  const wheels = [];
+  for (const [wx, r] of [[-0.5, 0.21], [0.4, 0.27]]) {
+    for (const wz of [-0.47, 0.47]) {
+      const wg = new THREE.Group();
+      wg.position.set(wx, r, wz);
+      fl.add(wg);
+      cyl(r, r, 0.18, M.rubber, 0, 0, 0, wg, 24).rotation.x = Math.PI / 2;
+      cyl(r * 0.55, r * 0.55, 0.19, M.steel, 0, 0, 0, wg, 6).rotation.x = Math.PI / 2;
+      wheels.push({ wg, r });
+    }
+  }
+  // mástil: dos rieles, travesaños y cilindro hidráulico
+  for (const pz of [-0.3, 0.3]) box(0.08, 2.1, 0.1, D, 0.72, 1.12, pz, fl);
+  for (const py of [0.2, 2.12]) box(0.08, 0.08, 0.7, D, 0.72, py, 0, fl);
+  cyl(0.04, 0.04, 1.6, M.steel, 0.68, 0.95, 0, fl);
+  // carro que sube por el mástil, con las horquillas
+  const carriage = new THREE.Group();
+  carriage.position.set(0.8, 0.05, 0);
+  fl.add(carriage);
+  box(0.05, 0.42, 0.78, D, 0, 0.24, 0, carriage);
+  for (const pz of [-0.3, -0.1, 0.1, 0.3]) box(0.03, 0.5, 0.03, D, 0, 0.7, pz, carriage); // respaldo de carga
+  box(0.03, 0.03, 0.78, D, 0, 0.94, 0, carriage);
+  for (const pz of [-0.24, 0.24]) {
+    box(0.05, 0.45, 0.1, M.steel, 0.03, 0.22, pz, carriage);
+    box(1.0, 0.045, 0.1, M.steel, 0.52, 0.02, pz, carriage);
+  }
+  const driver = makeMiniVex();
+  driver.g.scale.setScalar(0.9);
+  driver.g.position.set(-0.1, 1.15, 0);
+  driver.g.rotation.y = Math.PI / 2;
+  fl.add(driver.g);
+  return { fl, carriage, wheels, beacon, driver };
+}
+
+// depósito: el autoelevador mueve pallets de verdad entre posiciones libres
 function warehouse(p, x, z, dir) {
   const g = new THREE.Group();
   g.position.set(x, 0, z);
   p.add(g);
-  // pallets con cajas
-  const pallets = [];
-  for (let k = 0; k < 3; k++) {
+  const ROW = dir * 0.4; // fila de pallets (hacia el fondo)
+  const AISLE = -dir * 1.6; // pasillo del autoelevador
+  const REACH = 1.32; // del centro del autoelevador al centro de las horquillas
+  const SLOTS = [-3.2, -1.6, 0, 1.6];
+  const slot = SLOTS.map(() => null);
+  for (let k = 1; k < 4; k++) {
     const pg = new THREE.Group();
-    pg.position.set(-1.6 + k * 1.6, 0, dir * 0.4);
+    pg.position.set(SLOTS[k], 0, ROW);
     g.add(pg);
     box(1.2, 0.14, 1.0, M.wood, 0, 0.07, 0, pg);
     for (let i = 0; i < 4; i++) box(0.5, 0.4, 0.42, M.cardboard[(k + i) % 3], -0.28 + (i % 2) * 0.56, 0.35 + Math.floor(i / 2) * 0.41, 0, pg);
-    pallets.push(pg);
+    slot[k] = pg;
   }
-  // autoelevador
-  const fl = new THREE.Group();
-  g.add(fl);
-  rbox(1.1, 0.7, 0.9, 0.08, M.yellow, 0, 0.6, 0, fl);
-  box(0.9, 0.06, 0.8, M.wallDark, -0.1, 1.85, 0, fl);
-  for (const sz of [-0.38, 0.38]) box(0.05, 1.3, 0.05, M.wallDark, -0.4, 1.25, sz, fl);
-  box(0.1, 1.9, 0.6, M.wallDark, 0.62, 0.95, 0, fl);
-  for (const sz of [-0.2, 0.2]) box(0.7, 0.04, 0.12, M.steel, 1.05, 0.25, sz, fl);
-  for (const [wx, r] of [[-0.35, 0.24], [0.35, 0.28]]) {
-    for (const sz of [-0.48, 0.48]) {
-      const w = cyl(r, r, 0.18, M.rubber, wx, r, sz, fl);
-      w.rotation.x = Math.PI / 2;
+  // líneas de piso de cada posición
+  for (const sx of SLOTS) {
+    for (const sd of [-1, 1]) box(0.05, 0.005, 1.1, M.yellow, sx + sd * 0.68, 0.125, ROW, g);
+  }
+  const F = makeForklift();
+  g.add(F.fl);
+  F.fl.position.set(0, 0, AISLE);
+  const lift = (h) => ({ lift: h });
+  const go = (gx, gz, rev = false) => ({ go: [gx, gz], rev });
+  let queue = [];
+  let speed = 0;
+  let cargo = null;
+  const pickZ = ROW - dir * REACH;
+  function plan() {
+    const full = slot.map((s, i) => (s ? i : -1)).filter((i) => i >= 0);
+    const empty = slot.map((s, i) => (s ? -1 : i)).filter((i) => i >= 0);
+    const src = full[Math.floor(Math.random() * full.length)];
+    const dst = empty[Math.floor(Math.random() * empty.length)];
+    const sx = SLOTS[src];
+    const dx = SLOTS[dst];
+    queue = [
+      lift(0.05), go(sx, AISLE), go(sx, pickZ), lift(0.32), { take: src }, { wait: 0.4 }, go(sx, AISLE, true),
+      go(dx, AISLE), go(dx, pickZ), lift(0.05), { drop: dst }, { wait: 0.4 }, go(dx, AISLE, true), { wait: 2 + Math.random() * 3 },
+    ];
+  }
+  const angTo = (a, b) => Math.atan2(Math.sin(b - a), Math.cos(b - a));
+  const pos = F.fl.position;
+  let waitT = 0;
+  animated.push((t, dt) => {
+    F.beacon.visible = Math.sin(t * 8) > 0;
+    animMini(F.driver, t, speed > 0.05, false);
+    if (!queue.length) plan();
+    const q = queue[0];
+    if (q.wait != null) {
+      if ((waitT += dt) >= q.wait) {
+        waitT = 0;
+        queue.shift();
+      }
+    } else if (q.lift != null) {
+      const c = F.carriage.position;
+      const d = q.lift - c.y;
+      c.y += Math.sign(d) * Math.min(Math.abs(d), dt * 0.35);
+      if (Math.abs(d) < 0.002) queue.shift();
+    } else if (q.take != null) {
+      cargo = slot[q.take];
+      slot[q.take] = null;
+      F.carriage.attach(cargo);
+      queue.shift();
+    } else if (q.drop != null) {
+      g.attach(cargo);
+      cargo.position.set(SLOTS[q.drop], 0, ROW);
+      cargo.rotation.set(0, 0, 0);
+      slot[q.drop] = cargo;
+      cargo = null;
+      queue.shift();
+    } else if (q.go) {
+      const ddx = q.go[0] - pos.x;
+      const ddz = q.go[1] - pos.z;
+      const dist = Math.hypot(ddx, ddz);
+      if (dist < 0.01) {
+        speed = 0;
+        queue.shift();
+        return;
+      }
+      let want = Math.atan2(-ddz, ddx) + (q.rev ? Math.PI : 0);
+      const turn = angTo(F.fl.rotation.y, want);
+      if (Math.abs(turn) > 0.01) {
+        // gira en el lugar (dirección trasera)
+        speed = 0;
+        F.fl.rotation.y += Math.sign(turn) * Math.min(Math.abs(turn), dt * 1.3);
+        return;
+      }
+      F.fl.rotation.y = want;
+      const vmax = (q.rev ? 0.7 : 1.1) * (cargo ? 0.8 : 1);
+      speed = Math.min(speed + dt * 0.9, vmax, Math.sqrt(2 * 0.9 * dist) + 0.04);
+      const stepD = Math.min(dist, speed * dt);
+      pos.x += (ddx / dist) * stepD;
+      pos.z += (ddz / dist) * stepD;
+      for (const w of F.wheels) w.wg.rotation.z -= ((q.rev ? -1 : 1) * stepD) / w.r;
     }
-  }
-  const cargo = box(0.6, 0.45, 0.5, M.cardboard[0], 1.1, 0.5, 0, fl);
-  animated.push((t) => {
-    const u = (Math.sin(t * 0.35) + 1) / 2;
-    fl.position.set(lerp(-2.4, 2.6, u), 0, -dir * 1.7);
-    fl.rotation.y = Math.cos(t * 0.35) > 0 ? 0 : Math.PI;
-    cargo.position.y = 0.5 + Math.max(0, Math.sin(t * 0.7)) * 0.5;
   });
 }
 
@@ -551,17 +717,39 @@ function assemblyLine(p, x, z) {
   }, { repeat: [8, 1] });
   const belt = box(9, 0.02, 1.6, new THREE.MeshStandardMaterial({ map: beltTex, roughness: 0.7 }), 0, 0.51, 0, g);
   void belt;
-  // carrocerías que avanzan
+  // carrocerías: entran por la cabina de la izquierda, paran a soldar en el medio y salen por la
+  // cabina de pintura de la derecha. El salto del final al principio pasa con las dos tapadas.
   const bodies = [];
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < 2; k++) {
     const c = makeCar(0x9aa6b6, { glassy: false });
-    c.scale.setScalar(0.62);
+    c.scale.setScalar(0.5);
     c.position.y = 0.52;
     g.add(c);
     bodies.push(c);
   }
+  const BOOTH = 3.2; // centro de cada cabina
+  const curtains = [];
+  const curtainMat = new THREE.MeshStandardMaterial({ color: 0x5d6b7c, transparent: true, opacity: 0.82, roughness: 0.4 });
+  for (const sd of [-1, 1]) {
+    const bg = new THREE.Group();
+    bg.position.set(sd * BOOTH, 0.5, 0);
+    g.add(bg);
+    for (const pz of [-1.02, 1.02]) box(2.6, 1.6, 0.08, M.wallDark, 0, 0.8, pz, bg);
+    box(2.7, 0.1, 2.16, M.wallDark, 0, 1.65, 0, bg);
+    box(0.08, 1.6, 2.0, M.wallDark, sd * 1.3, 0.8, 0, bg);
+    box(2.5, 0.04, 0.08, sd < 0 ? glow(0x5fd4ff, 2) : glow(0xff8a1f, 2), 0, 1.4, 1.07, bg); // luz de la cabina
+    const lamp = sph(0.07, glow(sd < 0 ? 0x5fd4ff : 0xff8a1f, 3), sd * 0.9, 1.75, 0.6, bg);
+    // cortina de tiras en la boca de la cabina
+    for (let i = 0; i < 9; i++) {
+      const st = new THREE.Group();
+      st.position.set(-sd * 1.3, 1.55, -0.88 + i * 0.22);
+      bg.add(st);
+      box(0.015, 1.5, 0.2, curtainMat, 0, -0.75, 0, st);
+      curtains.push({ st, sd, lamp });
+    }
+  }
   // brazos robóticos
-  const arms = [-1.4, 1.8].map((ax, i) => {
+  const arms = [-1.2, 1.2].map((ax, i) => {
     const base = new THREE.Group();
     base.position.set(ax, 0, i ? 1.6 : -1.6);
     g.add(base);
@@ -586,15 +774,30 @@ function assemblyLine(p, x, z) {
   });
   const tmp = new THREE.Vector3();
   animated.push((t, dt) => {
+    const CYCLE = 6;
+    const step = Math.floor(t / CYCLE);
+    const fr = t / CYCLE - step;
+    const u = THREE.MathUtils.smoothstep(fr, 0.6, 1); // avanza al final de cada ciclo
+    const moving = fr > 0.6;
     bodies.forEach((c, k) => {
-      c.position.x = ((t * 0.5 + k * 3) % 9) - 4.5;
+      const ph = (step + u + k) % 2;
+      c.position.x = -BOOTH + BOOTH * ph;
+      c.visible = Math.abs(c.position.x) < BOOTH - 0.05; // adentro de la cabina no se ve
     });
-    beltTex.offset.x = -(t * 0.5) / (9 / 8);
+    beltTex.offset.x = -((step + u) * BOOTH) / (9 / 8);
+    // las tiras se abren al paso del auto
+    for (const cu of curtains) {
+      const push = moving ? Math.sin(((fr - 0.6) / 0.4) * Math.PI) : 0;
+      cu.st.rotation.z = cu.sd * push * 0.5 + Math.sin(t * 2 + cu.st.position.z * 5) * 0.02;
+      cu.lamp.visible = !moving || Math.sin(t * 10) > 0;
+    }
+    const welding = fr > 0.08 && fr < 0.52;
     arms.forEach((a, i) => {
-      a.yaw.rotation.y = Math.sin(t * 0.8 + i) * 0.5;
-      a.sh.rotation.x = a.side * (0.75 + Math.sin(t * 1.3 + i * 2) * 0.15);
-      a.el.rotation.x = a.side * (1.2 + Math.sin(t * 1.7 + i) * 0.2);
-      const weld = Math.sin(t * 3 + i * 1.7) > 0.2;
+      const k = welding ? 1 : 0;
+      a.yaw.rotation.y = welding ? Math.sin(t * 1.2 + i) * 0.35 : a.yaw.rotation.y * 0.95;
+      a.sh.rotation.x += (a.side * (0.55 + k * (0.3 + Math.sin(t * 1.3 + i * 2) * 0.1)) - a.sh.rotation.x) * 0.08;
+      a.el.rotation.x += (a.side * (1.0 + k * (0.35 + Math.sin(t * 1.7 + i) * 0.15)) - a.el.rotation.x) * 0.08;
+      const weld = welding && Math.sin(t * 3 + i * 1.7) > -0.2;
       a.tipGlow.visible = weld;
       if (weld && Math.random() < 0.7) {
         a.tipGlow.getWorldPosition(tmp);
@@ -981,18 +1184,6 @@ function applyPose(v, dt) {
   r.legR.ankle.rotation.x = c.anR;
 }
 
-// drones ayudantes (subagentes)
-function makeDrone() {
-  const d = new THREE.Group();
-  rbox(0.16, 0.06, 0.16, 0.025, M.white, 0, 0, 0, d);
-  sph(0.03, glow(0x5fd4ff, 4), 0, -0.035, 0.06, d);
-  const rotors = [];
-  for (const [x, z] of [[-0.1, -0.1], [0.1, -0.1], [-0.1, 0.1], [0.1, 0.1]]) {
-    const ro = cyl(0.055, 0.055, 0.005, new THREE.MeshStandardMaterial({ color: 0x9fb8d8, transparent: true, opacity: 0.35 }), x, 0.035, z, d, 16);
-    rotors.push(ro);
-  }
-  return d;
-}
 
 // ======================================================================================
 // lógica de agentes
@@ -1038,14 +1229,15 @@ function stationFor(a, now) {
 function makeLabel(v) {
   const el = document.createElement('div');
   el.className = 'vx-tag';
-  el.innerHTML = '<div class="vx-bubble" hidden></div><div class="vx-name"><i></i><span></span></div>';
+  // .vx-tag-in se desplaza aparte (declutter) porque CSS2DRenderer pisa el transform de .vx-tag
+  el.innerHTML = '<div class="vx-tag-in"><div class="vx-bubble" hidden></div><div class="vx-name"><i></i><span></span></div></div>';
   el.addEventListener('pointerenter', () => showTip(v));
   el.addEventListener('pointerleave', hideTip);
   el.addEventListener('click', () => openTerminal(v));
   const obj = new CSS2DObject(el);
   obj.position.set(0, 2.05, 0);
   v.root.add(obj);
-  return { el, name: el.querySelector('.vx-name span'), dot: el.querySelector('.vx-name i'), bubble: el.querySelector('.vx-bubble') };
+  return { el, inner: el.querySelector('.vx-tag-in'), off: 0, name: el.querySelector('.vx-name span'), dot: el.querySelector('.vx-name i'), bubble: el.querySelector('.vx-bubble') };
 }
 
 // instant: al abrir la vista, los que ya estaban aparecen en su puesto; los nuevos llegan caminando
@@ -1157,7 +1349,7 @@ function assign() {
     const k = slots.get(key) || 0;
     slots.set(key, k + 1);
     const S = STATIONS[st];
-    const spread = st === 'work' ? 1.1 : 0.75;
+    const spread = st === 'work' ? 1.1 : 0.95;
     const tx = b.cx + S.x + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * spread;
     const tz = b.back - b.dir * (st === 'work' ? WORK_D[b.key] : S.d + Math.floor(k / 3) * 0.6);
     if (v.station !== st || v.building !== b.key || v.tx !== tx || v.tz !== tz) {
@@ -1248,21 +1440,38 @@ function tickAgent(v, t, dt, now) {
     emitSparks(tmpV, 2);
   }
 
-  // drones = subagentes
-  const helpers = Math.min(4, a.activity?.helpers || 0);
-  while (v.drones.length < helpers) {
-    const d = makeDrone();
-    d.position.copy(p).add(new THREE.Vector3(0, 3, 0));
-    scene.add(d);
-    v.drones.push(d);
+  // Vex ayudantes: una mientras el robot trabaja + una por subagente. Entran y salen achicándose.
+  const want = v.leaving ? 0 : Math.min(4, Math.max(busy ? 1 : 0, a.activity?.helpers || 0));
+  const live = v.drones.filter((m) => !m.dying);
+  while (live.length < want) {
+    const m = makeMiniVex();
+    m.g.position.set(p.x, 2.6, p.z);
+    m.g.scale.setScalar(0.001);
+    scene.add(m.g);
+    v.drones.push(m);
+    live.push(m);
   }
-  while (v.drones.length > helpers) scene.remove(v.drones.pop());
-  v.drones.forEach((d, i) => {
-    const ang = t * 1.4 + (i * Math.PI * 2) / v.drones.length;
-    tmpV.set(p.x + Math.cos(ang) * 0.75, 2.0 + Math.sin(t * 3 + i) * 0.08, p.z + Math.sin(ang) * 0.75);
-    d.position.lerp(tmpV, Math.min(1, dt * 4));
-    d.rotation.y = -ang;
+  while (live.length > want) live.pop().dying = true;
+  const yaw = v.root.rotation.y;
+  const cy = Math.cos(yaw);
+  const sy = Math.sin(yaw);
+  live.forEach((m, i) => {
+    const side = i % 2 ? 1 : -1;
+    const rank = Math.floor(i / 2);
+    const lx = side * (0.6 + rank * 0.4) + Math.sin(t * 0.6 + m.seed) * 0.06;
+    const lz = 0.3 + rank * 0.15;
+    tmpV.set(p.x + lx * cy + lz * sy, 1.55 + rank * 0.25, p.z - lx * sy + lz * cy);
+    m.g.position.lerp(tmpV, Math.min(1, dt * 3));
+    m.g.rotation.y += (yaw - side * 0.35 - m.g.rotation.y) * Math.min(1, dt * 4);
   });
+  for (const m of [...v.drones]) {
+    m.s += ((m.dying ? 0 : 1) - m.s) * Math.min(1, dt * 5);
+    m.g.scale.setScalar(Math.max(0.001, m.s));
+    if (m.dying && m.s < 0.03) {
+      scene.remove(m.g);
+      v.drones.splice(v.drones.indexOf(m), 1);
+    } else animMini(m, t, busy && !v.moving);
+  }
 
   // etiqueta
   const L = v.label;
@@ -1295,7 +1504,7 @@ function removeAgent(v) {
   scene.remove(v.root);
   v.label.el.remove();
   v.root.traverse((o) => o.element?.remove?.());
-  for (const d of v.drones) scene.remove(d);
+  for (const d of v.drones) scene.remove(d.g);
   agents.delete(v.id);
 }
 
@@ -1520,6 +1729,10 @@ function lighting() {
 // HDRI para reflejos. Mientras cargan se ve la versión procedural.
 // ======================================================================================
 const ASSET = '../../assets/agentes/';
+// materiales de carrocería de cada modelo (del garage de PartScope) y el color de fábrica elegido
+const PAINT = {
+  'renault-duster': { mats: ['Matte__FFCC0000__env_4_spec'], hex: '#a01d22', dark: ['tread__spec', 'wheel__spec'] }, // Rojo Fuego
+};
 const gltfLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder); // los autos vienen comprimidos
 const texLoader = new THREE.TextureLoader();
 const loadGLTF = (url) => new Promise((res, rej) => gltfLoader.load(url, res, undefined, rej));
@@ -1586,6 +1799,27 @@ function loadAssets() {
     model(`${ASSET}cars/${slot.model}.glb`)
       .then((src) => {
         const car = normalized(src, 4.4);
+        const paint = PAINT[slot.model];
+        if (paint) {
+          // la carrocería trae una textura blanca de base: se saca y se pinta como el garage de PartScope
+          car.traverse((o) => {
+            if (o.isMesh && paint.dark?.includes(o.material?.name)) {
+              // gomas: la textura viene casi blanca
+              o.material = o.material.clone();
+              o.material.color.set(0x1c1d20);
+              o.material.roughness = 0.85;
+              return;
+            }
+            if (!o.isMesh || !paint.mats.includes(o.material?.name)) return;
+            const m = o.material.clone();
+            m.map = null;
+            m.color.set(paint.hex);
+            m.metalness = 0.45;
+            m.roughness = 0.22;
+            m.needsUpdate = true;
+            o.material = m;
+          });
+        }
         for (const c of slot.g.children) c.visible = false;
         slot.g.add(car);
       })
@@ -1690,8 +1924,51 @@ function frame(ms) {
   updateSparks(dt);
   composer.render();
   labels.render(scene, camera);
+  declutter(dt);
+  checkTip();
   updateCounter();
   raf = requestAnimationFrame(frame);
+}
+
+// Etiquetas que se pisan en pantalla: se apilan hacia arriba. La del robot más cercano (más abajo
+// en pantalla) queda en su lugar; las de atrás suben lo justo para no tocarla.
+function declutter(dt) {
+  const items = [];
+  for (const v of agents.values()) {
+    const L = v.label;
+    if (!L || L.el.style.display === 'none') continue;
+    const r = L.el.getBoundingClientRect();
+    if (!r.width) continue;
+    items.push({ L, l: r.left, r: r.right, t: r.top, b: r.bottom });
+  }
+  items.sort((a, b) => b.b - a.b);
+  const placed = [];
+  const GAP = 3;
+  for (const it of items) {
+    let off = 0;
+    for (let moved = true, n = 0; moved && n < 12; n++) {
+      moved = false;
+      for (const p of placed) {
+        if (it.r + GAP <= p.l || it.l - GAP >= p.r) continue;
+        const top = it.t - off;
+        const bot = it.b - off;
+        if (bot + GAP <= p.t || top - GAP >= p.b) continue;
+        off = it.b - p.t + GAP;
+        moved = true;
+      }
+    }
+    placed.push({ l: it.l, r: it.r, t: it.t - off, b: it.b - off });
+    const L = it.L;
+    L.off += (off - L.off) * (1 - Math.exp(-dt * 12));
+    if (Math.abs(L.off - off) < 0.5) L.off = off;
+    const y = Math.round(L.off);
+    if (L.y !== y) {
+      L.y = y;
+      L.inner.style.transform = y ? `translateY(${-y}px)` : '';
+      L.inner.style.setProperty('--stem', `${y}px`);
+      L.el.classList.toggle('stacked', y > 0);
+    }
+  }
 }
 
 const counter = document.createElement('div');
@@ -1750,6 +2027,15 @@ function showTip(v) {
   tip.style.top = `${Math.max(8, r.top - rr.top - 20)}px`;
   tip.hidden = false;
 }
+// el robot o su etiqueta se mueven solos: si ya no están bajo el mouse, el detalle se cierra
+let tipCheck = 0;
+function checkTip() {
+  if (!hover || ++tipCheck % 6) return;
+  if (!agents.has(hover.id) || !mouseAt) return hideTip();
+  const el = document.elementFromPoint(mouseAt.clientX, mouseAt.clientY);
+  if (el && (hover.label.el.contains(el) || tip.contains(el))) return;
+  if (pickAgent(mouseAt) !== hover) hideTip();
+}
 function hideTip() {
   hover = null;
   tip.hidden = true;
@@ -1777,7 +2063,13 @@ function pickAgent(e) {
 }
 let downAt = null;
 labels.domElement.addEventListener('pointerdown', (e) => (downAt = [e.clientX, e.clientY]));
+let mouseAt = null;
+labels.domElement.addEventListener('pointerleave', () => {
+  mouseAt = null;
+  hideTip();
+});
 labels.domElement.addEventListener('pointermove', (e) => {
+  mouseAt = { clientX: e.clientX, clientY: e.clientY };
   if (e.buttons) return;
   const v = pickAgent(e);
   if (v && v !== hover) showTip(v);
