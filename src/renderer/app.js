@@ -149,7 +149,52 @@ function makeTerm(s) {
   s.term = term;
   s.fit = fit;
   s.el = el;
+  maskClaudeLogo(term);
   for (const chunk of s.pending.splice(0)) term.write(chunk);
+}
+
+// Tapa el logo de Claude Code (3 filas de bloques a la izquierda de "Claude Code")
+// con el isologo de Vectrix. Claude Code no deja cambiarlo; acá sólo se cubre.
+// Es una capa DOM propia: Claude Code dibuja en el buffer alternativo y ahí xterm
+// no admite markers ni decorations.
+function maskClaudeLogo(term) {
+  const mask = document.createElement('div');
+  mask.className = 'vx-logo-mask';
+  mask.style.display = 'none';
+  let timer = null;
+  // columna donde empieza "Claude Code" si la línea tiene el logo a la izquierda; si no, -1
+  const logoAt = (buf, y) => {
+    const text = buf.getLine(y)?.translateToString(true) || '';
+    const at = text.indexOf('Claude Code');
+    return at >= 2 && /[\u2580-\u259f]/.test(text.slice(0, at)) ? at : -1;
+  };
+  const place = () => {
+    timer = null;
+    const screen = term.element?.querySelector('.xterm-screen');
+    if (!screen) return;
+    if (mask.parentElement !== screen) screen.appendChild(mask);
+    const buf = term.buffer.active;
+    let row = -1, at = -1;
+    for (let r = 0; r < term.rows; r++) {
+      at = logoAt(buf, buf.viewportY + r);
+      if (at >= 0) { row = r; break; }
+    }
+    if (row < 0) { mask.style.display = 'none'; return; }
+    const cw = screen.clientWidth / term.cols;
+    const ch = screen.clientHeight / term.rows;
+    Object.assign(mask.style, {
+      display: 'block',
+      left: '0px',
+      top: `${row * ch}px`,
+      width: `${(at - 1) * cw}px`,
+      height: `${Math.min(3, term.rows - row) * ch}px`,
+    });
+  };
+  const schedule = () => { if (!timer) timer = setTimeout(place, 30); };
+  term.onWriteParsed(schedule);
+  term.onScroll(schedule);
+  term.onResize(schedule);
+  term.buffer.onBufferChange(schedule);
 }
 
 function fitActive() {

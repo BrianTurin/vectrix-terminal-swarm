@@ -599,3 +599,72 @@ body.view-taller .stage-head, body.view-taller .terminals, body.view-taller .emp
   font-size: 12.5px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
 }
 
+/* máscara sobre el logo de Claude Code (ver maskClaudeLogo en app.js) */
+.vx-logo-mask {
+  background-image: url('../../assets/vectrix-isologo-circle-blue.webp') !important;
+  background-repeat: no-repeat !important;
+  background-position: center !important;
+  background-size: contain !important;
+  background-color: #080b10 !important;
+  position: absolute;
+  z-index: 10;
+  pointer-events: none;
+}
+
+/* ---------- branding de la terminal ---------- */
+/* Tecnológico pero suave: grilla de puntos fija, V de Vectrix tenue de fondo y, mientras Claude
+   trabaja, la V respira y baja una línea de escaneo. Sólo opacity/transform: no repinta el texto. */
+.term {
+  background:
+    radial-gradient(circle at 1px 1px, rgba(120, 170, 255, 0.07) 1px, transparent 1.5px) 0 0 / 22px 22px,
+    radial-gradient(ellipse 70% 60% at 85% 90%, oklch(0.65 0.14 249.7 / 0.06), transparent 70%),
+    #080b10;
+  overflow: hidden;
+}
+.term::before {
+  content: '';
+  position: absolute;
+  right: 4%;
+  bottom: 8%;
+  width: min(36%, 500px);
+  aspect-ratio: 1110 / 890;
+  background: linear-gradient(160deg, var(--vx-bright), var(--vx-deep));
+  -webkit-mask: url('../../assets/vectrix-isologo.svg') center / contain no-repeat;
+  mask: url('../../assets/vectrix-isologo.svg') center / contain no-repeat;
+  opacity: 0.05;
+  pointer-events: none;
+  z-index: 0;
+  transition: opacity 1.2s ease;
+}
+.term::after {
+  content: '';
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  height: 140px;
+  background: linear-gradient(to bottom, transparent, oklch(0.78 0.12 240 / 0.035) 70%, oklch(0.78 0.12 240 / 0.09) 99%, transparent);
+  transform: translateY(-160px);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 0;
+  transition: opacity 1.2s ease;
+}
+.term .xterm { position: relative; z-index: 1; }
+/* xterm pinta el fondo del tema en línea sobre el contenedor con scroll: se transparenta para ver la grilla y la V */
+.term .xterm-scrollable-element { background-color: transparent !important; }
+.term.st-working::before { opacity: 0.075; animation: vx-v-breathe 6s ease-in-out infinite; }
+.term.st-working::after { opacity: 1; animation: vx-scan 7s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
+@keyframes vx-v-breathe { 50% { opacity: 0.11; } }
+@keyframes vx-scan { to { transform: translateY(calc(100vh)); } }
+
+/* el isologo que tapa el logo de Claude aparece suave y brilla lento mientras trabaja */
+.vx-logo-mask { animation: vx-logo-in 0.7s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.term.st-working .vx-logo-mask {
+  animation: vx-logo-in 0.7s cubic-bezier(0.16, 1, 0.3, 1) both, vx-logo-glow 3.5s ease-in-out 0.7s infinite;
+}
+@keyframes vx-logo-in { from { opacity: 0; transform: scale(0.85); filter: blur(3px); } }
+@keyframes vx-logo-glow { 50% { filter: drop-shadow(0 0 5px var(--vx-glow)); } }
+
+@media (prefers-reduced-motion: reduce) {
+  .term::before, .term::after, .vx-logo-mask { animation: none !important; }
+}
+
