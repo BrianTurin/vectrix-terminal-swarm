@@ -10,7 +10,8 @@ App de escritorio (Electron + xterm.js + node-pty) con un listado de sesiones de
 - **Estado en vivo** por sesión — trabajando / esperando input / lista / cerrada — leído del título que emite Claude Code.
 - **Notificaciones** de escritorio cuando una sesión termina o necesita tu atención.
 - **Memoria de sesiones**: si la app se cierra o la PC se cae, al volver se reabren solas las sesiones que estaban abiertas (`claude --resume`) y queda seleccionada la que estabas mirando. El guardado es atómico y periódico.
-- **Intro de arranque** "entrando al futuro de los vehículos": POV en una calle de noche, llega un auto futurista, abre las puertas de ala de gaviota y te subís; ignición, tablero, ruta neón, túnel con clientes y marcas con su branding, warp y llegada. Sonido sintetizado (motor, turbo, válvula de alivio, petardeo, ciudad). Se saltea con cualquier tecla o click.
+- **Intro de arranque** "entrando al futuro de los vehículos" (`assets/intro.mp4`): llega el auto Vectrix, Vex te invita a subir de copiloto, arrancás y entrás al túnel; el logo de ARTEKIUM cruza el warp justo cuando aparece la ciudad del futuro y cierra con el logo. Se saltea con cualquier tecla o click.
+- **Taller 3D**: cada sesión de Claude Code de la PC es un robot Vex trabajando en una manzana con taller, concesionario, distribuidor de repuestos y terminal automotriz. Va a la estación según la herramienta que usa, toma mate cuando termina, se duerme si queda quieta y se va caminando al cerrarse; los subagentes son drones y cada `git push` despacha un camión. Click en un robot abre su terminal.
 - **Enjambre**: al crear una terminal, un enjambre de nano-drones sale del botón "+" y arma la pantalla.
 - **Rama git** de cada sesión (soporta worktrees).
 - **Carpetas sugeridas**: detecta repos y worktrees en `~/repositories`.
@@ -35,6 +36,17 @@ El script instala dependencias, compila `node-pty` para Electron y crea el acces
 
 Para correrla sin instalar accesos: `npm install && npm start`.
 
+### Taller: actividad en vivo de los agentes
+
+El Taller ve todas las sesiones de Claude Code de la PC (`~/.claude/sessions`). Para que además sepa qué herramienta usa cada una, instalá los hooks globales (hace backup de `~/.claude/settings.json` y no pisa tus hooks):
+
+```bash
+node scripts/install-taller-hooks.js            # instalar
+node scripts/install-taller-hooks.js --uninstall # quitar
+```
+
+El hook solo manda a `127.0.0.1` el evento, la herramienta y un detalle corto (nombre de archivo, descripción del comando). Nunca bloquea: con la consola cerrada falla en silencio.
+
 ## Atajos
 
 | Atajo | Acción |
@@ -50,23 +62,6 @@ Para correrla sin instalar accesos: `npm install && npm start`.
 | `VX_DATA` | userData de Electron | Carpeta donde se guardan las sesiones |
 | `VX_NO_INTRO` | — | `1` para no mostrar la intro |
 | `VX_INTRO_MUTE` | — | `1` para la intro sin sonido |
-| `VX_INTRO_WORDS` | `~/.config/vectrix-console/intro.json` | Nombres del túnel de la intro |
-
-### Túnel de la intro: clientes y marcas
-
-Los nombres de clientes no se versionan: van en un archivo local.
-
-```json
-// ~/.config/vectrix-console/intro.json
-{
-  "clientes": ["Concesionario Uno", { "nombre": "Concesionario Dos", "logo": "logos/dos.svg" }],
-  "marcas": ["Toyota", "Volkswagen"],
-  "firma": "ARTEKIUM"
-}
-```
-
-- **Logos**: se dejan en `~/.config/vectrix-console/logos/` con el nombre del cliente o marca (`concesionario-uno.png`, `toyota.svg`; acepta png, svg, webp y jpg de hasta 400 KB) y se usan solos. También se pueden indicar con `logo`.
-- **Marcas**: si no se configuran, se usan 26 marcas con su escudo incluido en `assets/brands` (Simple Icons, CC0).
 
 ## Notas
 
@@ -75,4 +70,4 @@ Los nombres de clientes no se versionan: van en un archivo local.
   sudo chown root:root node_modules/electron/dist/chrome-sandbox
   sudo chmod 4755 node_modules/electron/dist/chrome-sandbox
   ```
-- Los logos e isologo de Vectrix en `assets/` son marca de Vectrix.
+- Los logos e isologo de Vectrix y el logo de Artekium en `assets/` son marcas de sus dueños.

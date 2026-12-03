@@ -16,6 +16,7 @@ const BUFFER_MAX = 2_000_000; // replay si el renderer se recarga
 /** id -> { meta, proc } */
 const sessions = new Map();
 let win;
+let taller = null;
 
 // ---------- persistencia ----------
 // sessions.json: { sessions: [...], active }. Cada sesión recuerda si estaba abierta (open)
@@ -218,6 +219,7 @@ ipcMain.handle('sessions:reorder', (_e, ids) => {
   saveStore();
 });
 
+ipcMain.handle('taller:get', () => taller?.state() || []);
 ipcMain.handle('ui:get-active', () => activeId);
 ipcMain.on('ui:set-active', (_e, id) => {
   if (activeId === id || !sessions.has(id)) return;
@@ -236,73 +238,6 @@ ipcMain.on('pty:resize', (_e, id, cols, rows) => {
 
 ipcMain.on('home', (e) => (e.returnValue = HOME));
 
-// ---------- palabras del túnel de la intro ----------
-// Clientes/concesionarios van en un archivo local (no se versiona):
-//   ~/.config/vectrix-console/intro.json  →  { "clientes": [], "marcas": [] }
-const INTRO_CFG = process.env.VX_INTRO_WORDS || path.join(HOME, '.config', 'vectrix-console', 'intro.json');
-// marcas con escudo incluido en assets/brands (Simple Icons, CC0)
-const MARCAS = [
-  'Toyota', 'Volkswagen', 'Ford', 'Chevrolet', 'Fiat', 'Renault', 'Peugeot', 'Citroën', 'Jeep', 'RAM',
-  'Nissan', 'Honda', 'Hyundai', 'Kia', 'BMW', 'Audi', 'Mitsubishi', 'Suzuki', 'Iveco', 'Volvo',
-  'Subaru', 'Mazda', 'Porsche', 'Mini', 'Tesla', 'DS',
-];
-const BRANDS_DIR = path.join(__dirname, '..', 'assets', 'brands');
-// logos: ~/.config/vectrix-console/logos/<nombre>.(png|svg|webp|jpg), matcheados por nombre
-// (o explícitos: { "nombre": "X", "logo": "/ruta/logo.png" })
-const LOGOS_DIR = path.join(path.dirname(INTRO_CFG), 'logos');
-const slug = (x) =>
-  String(x)
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-|-$/g, '');
-const MIME = { '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.avif': 'image/avif' };
-function logoIndex() {
-  const idx = new Map();
-  // primero los escudos incluidos; los logos propios del usuario los pisan
-  for (const dir of [BRANDS_DIR, LOGOS_DIR]) {
-    try {
-      for (const f of fs.readdirSync(dir)) {
-        const ext = path.extname(f).toLowerCase();
-        if (MIME[ext]) idx.set(slug(path.basename(f, ext)), path.join(dir, f));
-      }
-    } catch {}
-  }
-  return idx;
-}
-function dataUrl(file) {
-  try {
-    const ext = path.extname(file).toLowerCase();
-    if (!MIME[ext] || fs.statSync(file).size > 400 * 1024) return null;
-    return `data:${MIME[ext]};base64,${fs.readFileSync(file).toString('base64')}`;
-  } catch {
-    return null;
-  }
-}
-
-function introWords() {
-  let cfg = {};
-  try {
-    cfg = JSON.parse(fs.readFileSync(INTRO_CFG, 'utf8'));
-  } catch {}
-  const logos = logoIndex();
-  // cada entrada: "Nombre" o { nombre, logo } → { text, logo? }
-  const arr = (v) =>
-    (Array.isArray(v) ? v : [])
-      .map((x) => (typeof x === 'string' ? { nombre: x } : x))
-      .filter((x) => x && typeof x.nombre === 'string' && x.nombre.trim())
-      .map((x) => {
-        const file = x.logo ? path.resolve(path.dirname(INTRO_CFG), x.logo) : logos.get(slug(x.nombre));
-        return { text: x.nombre.trim(), logo: file ? dataUrl(file) : null };
-      });
-  return {
-    clientes: arr(cfg.clientes),
-    marcas: arr(cfg.marcas?.length ? cfg.marcas : MARCAS),
-    firma: typeof cfg.firma === 'string' ? cfg.firma : 'ARTEKIUM',
-  };
-}
-ipcMain.on('intro:words', (e) => (e.returnValue = introWords()));
 ipcMain.handle('folders:suggested', () => suggestedFolders());
 ipcMain.handle('folders:pick', async () => {
   const r = await dialog.showOpenDialog(win, {
@@ -422,6 +357,8 @@ app.whenReady().then(() => {
     } catch {}
   }, 20000);
   createWindow();
+  // Taller: presencia y actividad de todas las sesiones de Claude de la PC
+  taller = require('./taller')(send);
 });
 
 app.on('before-quit', () => {

@@ -286,7 +286,11 @@ function render() {
   const s = S.get(activeId);
   $('empty').hidden = !!s;
   $('stage-head').hidden = !s;
-  if (!s) return;
+  if (!s) {
+    // sin sesión activa no puede quedar colgado el cartel de una sesión cerrada
+    document.querySelector('.term-overlay')?.remove();
+    return;
+  }
   const st = $('sh-status');
   st.className = `sh-status st-${s.state}`;
   st.textContent = STATE_LABEL[s.state];
