@@ -304,6 +304,26 @@ ipcMain.on('notify', (_e, id, title, body) => {
 ipcMain.on('win:minimize', () => win?.minimize());
 ipcMain.on('win:maximize', () => win && (win.isMaximized() ? win.unmaximize() : win.maximize()));
 ipcMain.on('win:close', () => win?.close());
+// abrir la carpeta de una sesión en el explorador de archivos
+ipcMain.on('open-path', (_e, p) => {
+  try {
+    if (typeof p === 'string' && fs.statSync(p).isDirectory()) shell.openPath(p);
+  } catch {}
+});
+
+// cerrar una sesión abierta en otra terminal (SIGTERM; la conversación queda guardada)
+ipcMain.handle('taller:kill', (_e, id) => {
+  const p = (taller?.state() || []).find((x) => x.id === id);
+  if (!p) return { error: 'La sesión ya no está abierta' };
+  for (const { meta } of sessions.values()) if (meta.claudeSessionId === id) return { error: 'Es de la consola: detenela desde su menú' };
+  try {
+    process.kill(p.pid, 'SIGTERM');
+    return { ok: true };
+  } catch (e) {
+    return { error: `No se pudo cerrar (${e.code})` };
+  }
+});
+
 ipcMain.on('open-external', (_e, url) => {
   if (/^https?:\/\//.test(url)) shell.openExternal(url);
 });

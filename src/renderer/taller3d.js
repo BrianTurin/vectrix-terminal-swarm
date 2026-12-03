@@ -14,6 +14,8 @@ import { CSS2DRenderer, CSS2DObject } from 'three/addons/renderers/CSS2DRenderer
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { MeshoptSimplifier } from 'three/addons/libs/meshopt_simplifier.module.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 const root = document.getElementById('taller');
 const tip = root.querySelector('.taller-tip');
@@ -28,6 +30,7 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.8;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.shadowMap.autoUpdate = false;
 
 const scene = new THREE.Scene();
 const pmrem = new THREE.PMREMGenerator(renderer);
@@ -309,6 +312,7 @@ const STATIONS = {
 // distancia desde el fondo del puesto de trabajo, fuera de lo que se mueve en cada edificio
 const WORK_D = { taller: 4.6, concesionario: 5.9, distribuidor: 5.5, terminal: 5.3 };
 const AISLE_D = 7.0; // pasillo de adelante para moverse adentro sin atravesar los autos
+const BENCH_SEAT_D = 0.42; // distancia del fondo al centro del asiento (banco y sillón)
 const STATION_LABEL = { shelf: 'buscando repuestos', phone: 'al teléfono', work: 'trabajando', pc: 'en el scanner', bench: 'tomando mate' };
 
 const animated = []; // funciones (t, dt) de decorado animado
@@ -575,6 +579,7 @@ function liftWithCar(p, x, z, color) {
     box(0.3, 0.05, 2.2, M.steel, sx * 0.86, 1.18, 0, g);
   }
   const car = makeCar(color, { model: 'ford-focus' });
+  car.userData.dyn = true;
   car.position.y = 1.22;
   g.add(car);
   // caja de herramientas roja
@@ -596,6 +601,7 @@ function showroom(p, x, z) {
   ring.position.y = 0.1;
   g.add(ring);
   const car = makeCar(0xe9edf3, { model: 'ford-mustang' });
+  car.userData.dyn = true;
   car.position.y = 0.1;
   g.add(car);
   const spot = new THREE.SpotLight(0xdde9ff, 22, 12, 0.5, 0.6, 1.4);
@@ -718,6 +724,7 @@ function makeForklift() {
 // depósito: el autoelevador mueve pallets de verdad entre posiciones libres
 function warehouse(p, x, z, dir) {
   const g = new THREE.Group();
+  g.userData.dyn = true; // pallets y autoelevador se mueven
   g.position.set(x, 0, z);
   p.add(g);
   const ROW = dir * 0.4; // fila de pallets (hacia el fondo)
@@ -818,6 +825,7 @@ function warehouse(p, x, z, dir) {
 
 function assemblyLine(p, x, z) {
   const g = new THREE.Group();
+  g.userData.dyn = true;
   g.position.set(x, 0, z);
   p.add(g);
   box(9, 0.5, 1.8, M.wallDark, 0, 0.25, 0, g);
@@ -1273,6 +1281,16 @@ function poseFor(v, st, t, a) {
     p.shLz = -0.3;
     p.headY = Math.sin(t * 0.9 + v.seed) * 0.2;
     p.headX = -0.05;
+  } else if (st === 'bench' && !v.seated) {
+    // sin lugar en el banco: mate de parado
+    const sip = Math.sin(t * 0.7 + v.seed) > 0.5;
+    p.shLx = -0.5;
+    p.elL = -0.9;
+    p.shRx = sip ? -0.9 : -0.6;
+    p.shRz = sip ? 0.25 : 0;
+    p.elR = sip ? -2.2 : -1.0;
+    p.headX = sip ? -0.15 : 0.05;
+    p.headY = sip ? 0 : Math.sin(t * 0.3 + v.seed) * 0.5;
   } else if (st === 'bench' || st === 'sleep') {
     p.hipsY = 0.58;
     p.hipL = -1.5;
@@ -1486,8 +1504,19 @@ function assign() {
     slots.set(key, k + 1);
     const S = STATIONS[st];
     const spread = st === 'work' ? 1.1 : 0.95;
-    const tx = b.cx + S.x + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * spread;
-    const tz = b.back - b.dir * (st === 'work' ? WORK_D[b.key] : S.d + Math.floor(k / 3) * 0.6);
+    let tx = b.cx + S.x + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * spread;
+    let tz = b.back - b.dir * (st === 'work' ? WORK_D[b.key] : S.d + Math.floor(k / 3) * 0.6);
+    // banco: dos lugares sentados sobre el asiento; los demás toman mate parados al lado
+    v.seated = st === 'bench' && k < 2;
+    if (st === 'bench') {
+      if (v.seated) {
+        tx = b.cx + S.x + (k ? 0.42 : -0.42);
+        tz = b.back - b.dir * BENCH_SEAT_D;
+      } else {
+        tx = b.cx + S.x - 1.25 - (k - 2) * 0.8;
+        tz = b.back - b.dir * S.d;
+      }
+    }
     if (v.station !== st || v.building !== b.key || v.tx !== tx || v.tz !== tz) {
       routeTo(v, b, tx, tz);
       v.station = st;
@@ -1553,7 +1582,7 @@ function tickAgent(v, t, dt, now) {
   v.root.rotation.y = v.heading;
 
   const idleFor = now - (a.updatedAt || now);
-  const sleeping = !v.moving && v.station === 'bench' && a.status !== 'busy' && idleFor > 10 * 60000;
+  const sleeping = !v.moving && v.station === 'bench' && v.seated && a.status !== 'busy' && idleFor > 10 * 60000;
   const st = v.moving || v.exiting ? 'walk' : sleeping ? 'sleep' : v.station;
   v.target = poseFor(v, st, t, a);
   applyPose(v, dt);
@@ -1930,9 +1959,10 @@ function loadAssets() {
   const iron = pbr('corrugated_iron_02', { repeat: [4, 1.4] });
   for (const m of wallMats) Object.assign(m, iron, { color: new THREE.Color(0xc4cad2), roughness: 0.55, metalness: 0.35, needsUpdate: true });
 
+  const pending = [];
   // autos
   for (const slot of carSlots) {
-    model(`${ASSET}cars/${slot.model}.glb`)
+    const pr = model(`${ASSET}cars/${slot.model}.glb`)
       .then((src) => {
         const car = normalized(src, 4.4);
         const paint = PAINT[slot.model];
@@ -1960,14 +1990,32 @@ function loadAssets() {
         slot.g.add(car);
       })
       .catch((e) => console.warn('[agentes] auto', slot.model, e?.message || e));
+    pending.push(pr);
   }
   // cajas de cartón: misma malla PBR escalada a cada caja
-  model(`${ASSET}props/cardboard_box_01/cardboard_box_01.gltf`)
-    .then((src) => {
+  const crateP = model(`${ASSET}props/cardboard_box_01/cardboard_box_01.gltf`)
+    .then(async (src) => {
       let srcMesh = null;
       src.traverse((o) => o.isMesh && !srcMesh && (srcMesh = o));
       if (!srcMesh) return;
       const g0 = srcMesh.geometry.clone();
+      // el modelo trae ~6000 triángulos por caja y hay cientos: se simplifica a ~2% (los bordes de UV quedan fijos)
+      try {
+        await MeshoptSimplifier.ready;
+        const pos = g0.attributes.position;
+        const flat = new Float32Array(pos.count * 3);
+        for (let i = 0; i < pos.count; i++) {
+          flat[i * 3] = pos.getX(i);
+          flat[i * 3 + 1] = pos.getY(i);
+          flat[i * 3 + 2] = pos.getZ(i);
+        }
+        const idx = new Uint32Array(g0.index.array);
+        const target = Math.max(36, Math.floor((idx.length * 0.02) / 3) * 3);
+        const [ni] = MeshoptSimplifier.simplify(idx, flat, 3, target, 0.02, ['LockBorder']);
+        g0.setIndex(new THREE.BufferAttribute(ni, 1));
+      } catch (e) {
+        console.warn('[agentes] no se pudo simplificar la caja', e?.message || e);
+      }
       g0.computeBoundingBox();
       const bb = g0.boundingBox;
       const sz = bb.getSize(new THREE.Vector3());
@@ -1986,6 +2034,7 @@ function loadAssets() {
       for (const m of crates) toCrate(m);
     })
     .catch(() => {});
+  pending.push(crateP);
   // props sueltos
   const place = (name, len, at, parent = scene, rotY = 0) =>
     model(`${ASSET}props/${name}/${name}.gltf`)
@@ -2002,14 +2051,101 @@ function loadAssets() {
     const at = new THREE.Vector3();
     slot.getWorldPosition(at);
     at.y = 0.12;
-    place(slot.userData.prop, 0.75, at).then((o) => o && (slot.visible = false));
+    pending.push(place(slot.userData.prop, 0.75, at).then((o) => o && (slot.visible = false)));
   }
   for (const b of BUILDINGS) {
     if (b.key === 'concesionario') continue;
     const z = b.front + b.dir * 0.7;
-    place('barrel_03', 0.6, new THREE.Vector3(b.cx + BW / 2 - 0.6, 0.12, z));
-    place('barrel_03', 0.6, new THREE.Vector3(b.cx + BW / 2 - 1.25, 0.12, z));
+    pending.push(place('barrel_03', 0.6, new THREE.Vector3(b.cx + BW / 2 - 0.6, 0.12, z)));
+    pending.push(place('barrel_03', 0.6, new THREE.Vector3(b.cx + BW / 2 - 1.25, 0.12, z)));
   }
+  Promise.allSettled(pending).then(() => {
+    // los mapas de las texturas ya están: recién ahora se funde lo estático
+    try {
+      bakeStatic();
+    } catch (e) {
+      console.warn('[agentes] no se pudo fundir la escena', e?.message || e);
+    }
+  });
+}
+
+// Fusión de lo estático: miles de piezas sueltas (cajas, postes, estantes, autos estacionados) eran
+// un draw call cada una (y otro para la sombra). Se funden por material en una malla por grupo.
+// Queda afuera lo que se mueve (userData.dyn), lo oculto y lo que se agrega después (robots, camiones).
+function floatGeometry(src) {
+  const g = new THREE.BufferGeometry();
+  for (const name of Object.keys(src.attributes)) {
+    const a = src.getAttribute(name);
+    const arr = new Float32Array(a.count * a.itemSize);
+    for (let i = 0; i < a.count; i++) for (let c = 0; c < a.itemSize; c++) arr[i * a.itemSize + c] = a.getComponent(i, c);
+    g.setAttribute(name, new THREE.BufferAttribute(arr, a.itemSize));
+  }
+  if (src.index) g.setIndex(new THREE.BufferAttribute(new Uint32Array(src.index.array), 1));
+  return g;
+}
+// lo mismo dentro de un grupo que se mueve entero (autos del elevador y la plataforma)
+function bakeLocal(root) {
+  root.updateMatrixWorld(true);
+  const inv = root.matrixWorld.clone().invert();
+  const buckets = new Map();
+  root.traverse((o) => {
+    if (!o.isMesh || Array.isArray(o.material) || o.morphTargetInfluences) return;
+    for (let p = o; p && p !== root; p = p.parent) if (!p.visible) return;
+    const geo = o.geometry;
+    const key = [o.material.uuid, o.castShadow, o.receiveShadow, geo.index ? 'i' : 'n', Object.keys(geo.attributes).sort().join(',')].join('|');
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(o);
+  });
+  for (const list of buckets.values()) {
+    if (list.length < 2) continue;
+    const merged = mergeGeometries(list.map((o) => floatGeometry(o.geometry).applyMatrix4(inv.clone().multiply(o.matrixWorld))), false);
+    if (!merged) continue;
+    const m = new THREE.Mesh(merged, list[0].material);
+    m.castShadow = list[0].castShadow;
+    m.receiveShadow = list[0].receiveShadow;
+    root.add(m);
+    for (const o of list) o.removeFromParent();
+  }
+}
+function bakeStatic() {
+  for (const slot of carSlots) if (slot.g.userData.dyn) bakeLocal(slot.g);
+  scene.updateMatrixWorld(true);
+  const skip = (o) => {
+    for (let p = o; p; p = p.parent) if (p.userData.dyn || !p.visible) return true;
+    return false;
+  };
+  const buckets = new Map();
+  scene.traverse((o) => {
+    if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || Array.isArray(o.material) || o === sky || o === ground) return;
+    if (o.morphTargetInfluences || skip(o)) return;
+    const geo = o.geometry;
+    const key = [o.material.uuid, o.castShadow, o.receiveShadow, geo.index ? 'i' : 'n', Object.keys(geo.attributes).sort().join(',')].join('|');
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push(o);
+  });
+  let before = 0;
+  let after = 0;
+  for (const list of buckets.values()) {
+    before += list.length;
+    if (list.length < 2) {
+      after++;
+      continue;
+    }
+    const geos = list.map((o) => floatGeometry(o.geometry).applyMatrix4(o.matrixWorld));
+    const merged = mergeGeometries(geos, false);
+    if (!merged) {
+      after += list.length;
+      continue;
+    }
+    const m = new THREE.Mesh(merged, list[0].material);
+    m.castShadow = list[0].castShadow;
+    m.receiveShadow = list[0].receiveShadow;
+    m.userData.baked = true;
+    scene.add(m);
+    for (const o of list) o.removeFromParent();
+    after++;
+  }
+  console.log(`[agentes] escena fundida: ${before} piezas → ${after}`);
 }
 loadAssets();
 
@@ -2036,6 +2172,7 @@ function resize() {
   camera.updateProjectionMatrix();
 }
 
+let shadowTick = 0;
 function frame(ms) {
   raf = 0;
   if (!visible) return;
@@ -2059,6 +2196,8 @@ function frame(ms) {
   for (const v of [...agents.values()]) if (!tickAgent(v, t, dt, now)) removeAgent(v);
   updateShips(t, dt);
   updateSparks(dt);
+  // sombras a la mitad de cuadros: casi no se nota y ahorra una pasada entera de la escena
+  if ((shadowTick = (shadowTick + 1) % 2) === 0) renderer.shadowMap.needsUpdate = true;
   composer.render();
   labels.render(scene, camera);
   declutter(dt);
@@ -2269,6 +2408,33 @@ window.vxTaller = {
     const r = labels.domElement.getBoundingClientRect();
     return [Math.round(r.left + ((w.x + 1) / 2) * r.width), Math.round(r.top + ((1 - w.y) / 2) * r.height)];
   },
+  perf: () =>
+    new Promise((res) => {
+      let n = 0;
+      let tr = 0;
+      let calls = 0;
+      const t0 = performance.now();
+      const tick = () => {
+        n++;
+        tr += renderer.info.render.triangles;
+        calls += renderer.info.render.calls;
+        if (performance.now() - t0 < 3000) requestAnimationFrame(tick);
+        else {
+          let lights = 0;
+          let meshes = 0;
+          let shadowCasters = 0;
+          scene.traverse((o) => {
+            if (o.isLight) lights++;
+            if (o.isMesh) {
+              meshes++;
+              if (o.castShadow) shadowCasters++;
+            }
+          });
+          res({ fps: +((n * 1000) / (performance.now() - t0)).toFixed(1), tris: Math.round(tr / n), calls: Math.round(calls / n), lights, meshes, shadowCasters, px: renderer.getPixelRatio(), size: [cv.width, cv.height], programs: renderer.info.programs.length });
+        }
+      };
+      requestAnimationFrame(tick);
+    }),
   shipDone: (id) => ships.get(id) && (ships.get(id).done = true),
   debug: () => [...agents.values()].map((v) => ({ id: v.id, x: +v.root.position.x.toFixed(2), z: +v.root.position.z.toFixed(2), route: v.route, st: v.station, b: v.building, leaving: v.leaving, exiting: v.exiting })),
   setHour: (h) => {

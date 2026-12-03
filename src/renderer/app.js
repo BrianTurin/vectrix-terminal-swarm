@@ -41,6 +41,14 @@ let windowFocused = document.hasFocus();
 const shortPath = (p) => (p.startsWith(HOME) ? '~' + p.slice(HOME.length) : p);
 const repoPath = (p) => shortPath(p).replace(/^~\/repositories\//, '');
 const cleanTitle = (t) => (t || '').replace(/^[^\p{L}\p{N}]+/u, '').trim();
+// Todas las sesiones son en vectra: la carpeta raíz no aporta, sólo se muestra si es otra.
+const cwdLabel = (p) => (repoPath(p) === 'vectra' ? '' : repoPath(p));
+// Arriba va el nombre puesto a mano; si no hay, el título de la terminal. Abajo, el título si arriba quedó el nombre.
+function sessionLabels(m) {
+  const custom = m.name && m.name !== (m.cwd || '').split('/').pop() ? m.name : '';
+  const head = custom || m.title || m.name;
+  return { head, sub: custom && m.title && m.title !== custom ? m.title : '' };
+}
 
 function ago(ts) {
   const s = Math.max(0, Math.round((Date.now() - ts) / 1000));
@@ -106,7 +114,7 @@ function makeTerm(s) {
       const seen = s.meta.id === activeId && windowFocused;
       if (!seen) {
         s.attention = true;
-        vx.notify(s.meta.id, `${s.meta.name} te espera`, s.meta.title || shortPath(s.meta.cwd));
+        vx.notify(s.meta.id, `${sessionLabels(s.meta).head} te espera`, sessionLabels(s.meta).sub || shortPath(s.meta.cwd));
       }
     }
     s.busy = busy;
@@ -255,10 +263,11 @@ function sessionItem(s, idx) {
         : `<button data-act="resume" title="Reanudar">${ICONS.play}</button>
            <button data-act="remove" class="danger" title="Quitar de la lista">${ICONS.remove}</button>`}
     </span>`;
-  li.querySelector('.s-name').textContent = s.meta.name;
-  li.title = [s.meta.name, s.meta.title, shortPath(s.meta.cwd)].filter(Boolean).join('\n');
-  li.querySelector('.s-title').textContent = s.meta.title && s.meta.title !== s.meta.name ? s.meta.title : '';
-  li.querySelector('.s-cwd').textContent = repoPath(s.meta.cwd);
+  const lb = sessionLabels(s.meta);
+  li.querySelector('.s-name').textContent = lb.head;
+  li.title = [lb.head, lb.sub, shortPath(s.meta.cwd)].filter(Boolean).join('\n');
+  li.querySelector('.s-title').textContent = lb.sub;
+  li.querySelector('.s-cwd').textContent = cwdLabel(s.meta.cwd);
   li.querySelector('.s-branch').textContent = s.meta.branch ? `⎇ ${s.meta.branch}` : '';
   li.querySelector('.s-ago').textContent = (idx < 9 ? `alt+${idx + 1} · ` : '') + ago(s.meta.lastActivity || s.meta.createdAt);
   return li;
@@ -296,9 +305,10 @@ function render() {
   const st = $('sh-status');
   st.className = `sh-status st-${s.state}`;
   st.textContent = STATE_LABEL[s.state];
-  $('sh-name').textContent = s.meta.name;
+  const lb = sessionLabels(s.meta);
+  $('sh-name').textContent = lb.head;
   $('sh-cwd').textContent = shortPath(s.meta.cwd) + (s.meta.branch ? `  ⎇ ${s.meta.branch}` : '');
-  $('sh-title').textContent = s.meta.title && s.meta.title !== s.meta.name ? s.meta.title : '';
+  $('sh-title').textContent = lb.sub;
   $('sh-action').textContent = s.meta.running ? 'Detener' : 'Reanudar';
   for (const x of S.values()) x.el?.classList.toggle('st-working', x.state === 'working');
 
@@ -685,7 +695,7 @@ document.addEventListener('click', (e) => {
           <span class="s-title"></span><span class="s-meta"><span class="s-cwd"></span><span class="s-ago"></span></span>`;
         li.querySelector('.s-name').textContent = a.title || a.name;
         li.querySelector('.s-title').textContent = a.title ? a.name : '';
-        li.querySelector('.s-cwd').textContent = repoPath(a.cwd);
+        li.querySelector('.s-cwd').textContent = cwdLabel(a.cwd);
         li.querySelector('.s-ago').textContent = ago(a.activity?.at || a.updatedAt || a.startedAt);
         li.title = [a.title, a.name, shortPath(a.cwd)].filter(Boolean).join('\n');
         return [li, ...subRows(a.id)];
@@ -833,4 +843,137 @@ document.addEventListener('click', (e) => {
     render();
   }, 30000); // refresca los "hace X"
   window.vxExt = { open, close };
+})();
+
+// ---------- menú contextual (click derecho) en sesiones, sesiones de otras terminales y subagentes ----------
+// Lo que cierra o borra pide un segundo click en el mismo ítem.
+(() => {
+  const menu = document.createElement('div');
+  menu.className = 'ctx-menu';
+  menu.hidden = true;
+  document.body.appendChild(menu);
+  let armedEl = null;
+
+  const copy = (text) => navigator.clipboard.writeText(text).catch(() => {});
+  function hide() {
+    menu.hidden = true;
+    armedEl = null;
+  }
+  function show(x, y, items) {
+    menu.replaceChildren(
+      ...items.map((it) => {
+        if (it === '-') {
+          const hr = document.createElement('div');
+          hr.className = 'ctx-sep';
+          return hr;
+        }
+        const b = document.createElement('button');
+        b.className = 'ctx-item' + (it.danger ? ' danger' : '');
+        b.textContent = it.label;
+        b.disabled = !!it.disabled;
+        b.onclick = async (e) => {
+          e.stopPropagation();
+          if (it.confirm && armedEl !== b) {
+            armedEl = b;
+            b.classList.add('armed');
+            b.textContent = it.confirm;
+            return;
+          }
+          hide();
+          await it.run();
+        };
+        return b;
+      }),
+    );
+    menu.hidden = false;
+    const r = menu.getBoundingClientRect();
+    menu.style.left = `${Math.min(x, innerWidth - r.width - 6)}px`;
+    menu.style.top = `${Math.min(y, innerHeight - r.height - 6)}px`;
+  }
+
+  function toast(msg) {
+    const t = document.createElement('div');
+    t.className = 'ctx-toast';
+    t.textContent = msg;
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 3200);
+  }
+
+  function consoleItems(id) {
+    const s = S.get(id);
+    if (!s) return [];
+    const li = document.querySelector(`#session-list .session[data-id="${id}"]`);
+    return [
+      { label: 'Abrir', run: () => select(id) },
+      { label: 'Renombrar', run: () => li && startRename(li, id) },
+      s.meta.running ? { label: 'Detener', confirm: '¿Detener? click de nuevo', danger: true, run: () => vx.stop(id) } : { label: 'Reanudar', run: () => resume(id) },
+      '-',
+      { label: 'Copiar ID de la conversación', run: () => copy(s.meta.claudeSessionId) },
+      { label: 'Copiar comando para reanudar', run: () => copy(`cd ${s.meta.cwd} && claude --resume ${s.meta.claudeSessionId}`) },
+      { label: 'Copiar carpeta', run: () => copy(s.meta.cwd) },
+      { label: 'Abrir carpeta', run: () => vx.openPath(s.meta.cwd) },
+      '-',
+      s.meta.running
+        ? { label: 'Detener y quitar de la lista', confirm: '¿Seguro? click de nuevo', danger: true, run: async () => { await vx.stop(id); setTimeout(() => closeOrRemove(id), 400); } }
+        : { label: 'Quitar de la lista', confirm: '¿Seguro? click de nuevo', danger: true, run: () => closeOrRemove(id) },
+    ];
+  }
+
+  function extItems(id) {
+    const a = TALLER_BY_ID.get(id);
+    if (!a) return [];
+    return [
+      { label: 'Ver conversación', run: () => window.vxExt?.open(id) },
+      { label: 'Traer a la consola', confirm: 'Se cierra allá · click de nuevo', run: () => adopt(id) },
+      '-',
+      { label: 'Copiar ID de la conversación', run: () => copy(id) },
+      { label: 'Copiar comando para reanudar', run: () => copy(`cd ${a.cwd} && claude --resume ${id}`) },
+      { label: 'Copiar carpeta', run: () => copy(a.cwd) },
+      { label: 'Abrir carpeta', run: () => vx.openPath(a.cwd) },
+      '-',
+      {
+        label: 'Cerrar sesión (en la otra terminal)',
+        confirm: '¿Cerrarla? click de nuevo',
+        danger: true,
+        run: async () => {
+          const r = await vx.killExternal(id);
+          toast(r?.error || 'Sesión cerrada · la conversación queda guardada');
+        },
+      },
+    ];
+  }
+
+  function subItems(parent, agentId) {
+    const sub = (TALLER_BY_ID.get(parent)?.subagents || []).find((x) => x.agentId === agentId);
+    return [
+      { label: 'Ver conversación del subagente', run: () => window.vxExt?.open(parent, agentId) },
+      { label: 'Ver la sesión que lo lanzó', run: () => {
+        const own = [...S.values()].find((s) => s.meta.claudeSessionId === parent);
+        own ? select(own.meta.id) : window.vxExt?.open(parent);
+      } },
+      '-',
+      { label: 'Copiar descripción', disabled: !sub, run: () => copy(sub?.description || '') },
+    ];
+  }
+
+  async function adopt(id) {
+    const r = await vx.adopt(id, termSize());
+    if (r?.error) return toast(r.error);
+    window.vxExt?.close();
+    addSession(r.meta);
+  }
+
+  document.addEventListener('contextmenu', (e) => {
+    const sub = e.target.closest('.sub[data-agent]');
+    const ext = !sub && e.target.closest('#ext-list [data-ext]');
+    const own = !sub && !ext && e.target.closest('#session-list .session[data-id]');
+    if (!sub && !ext && !own) return hide();
+    e.preventDefault();
+    const items = sub ? subItems(sub.dataset.parent, sub.dataset.agent) : ext ? extItems(ext.dataset.ext) : consoleItems(own.dataset.id);
+    if (items.length) show(e.clientX, e.clientY, items);
+  });
+  addEventListener('mousedown', (e) => !menu.contains(e.target) && hide(), true);
+  addEventListener('keydown', (e) => e.key === 'Escape' && hide(), true);
+  addEventListener('blur', hide);
+  addEventListener('resize', hide);
 })();
