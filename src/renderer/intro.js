@@ -1,5 +1,5 @@
 // Intro "entrando al futuro de los vehículos": video (assets/intro.mp4) con capas encima.
-// - Túnel (7.2–10.2 s) en cámara lenta.
+// - Túnel (7.2–9.5 s) en cámara lenta, con rampa de velocidad para salir sin tirón.
 // - Warp: ARTEKIUM cruza hacia la cámara y llega justo con el flash del cambio a día.
 // - Ciudad de día: logo Vectrix + frase; el último cuadro queda congelado con un zoom lento.
 (() => {
@@ -10,10 +10,10 @@
 
   // tiempos en segundos del video
   const T = {
-    firma: 10.2, // ARTEKIUM sale del warp…
-    flash: 10.95, // …y pasa por la cámara justo cuando aparece la ciudad de día
-    logo: 11.0,
-    tagline: 11.55,
+    firma: 9.5, // ARTEKIUM sale del warp…
+    flash: 10.24, // …y pasa por la cámara justo cuando aparece la ciudad de día
+    logo: 10.3,
+    tagline: 10.85,
     hold: 1.9, // segundos de cuadro congelado después del final del video
     out: 0.6,
   };
@@ -44,7 +44,22 @@
   const tagEl = $('.tagline');
 
   // logo oficial de Artekium (versión clara, del sitio artekium.com)
+  // se rasteriza una sola vez con su brillo; escalar un SVG con sombra en cada cuadro hacía perder cuadros
+  let logoBmp = null;
   const artekium = new Image();
+  artekium.onload = () => {
+    const w = 1200;
+    const h = Math.round((w * artekium.naturalHeight) / artekium.naturalWidth);
+    const pad = 60;
+    const c = document.createElement('canvas');
+    c.width = w + pad * 2;
+    c.height = h + pad * 2;
+    const x = c.getContext('2d');
+    x.shadowColor = 'rgba(150,170,255,0.9)';
+    x.shadowBlur = 40;
+    x.drawImage(artekium, pad, pad, w, h);
+    logoBmp = c;
+  };
   artekium.src = '../../assets/artekium-logo-white.svg';
 
   let W = 0;
@@ -63,18 +78,16 @@
   // ARTEKIUM sale del warp y pasa por la cámara justo con el flash del cambio a día
   function drawFirma(t) {
     const u = (t - T.firma) / (T.flash + 0.12 - T.firma);
-    if (u < 0 || u > 1 || !artekium.complete || !artekium.naturalWidth) return;
+    if (u < 0 || u > 1 || !logoBmp) return;
     const p = Math.pow(u, 2.6);
     const s = 0.2 + 7 * p;
-    const w = Math.min(W * 0.34, 520);
-    const h = (w * artekium.naturalHeight) / artekium.naturalWidth;
+    const w = Math.min(W * 0.34, 520) * (logoBmp.width / 1200);
+    const h = (w * logoBmp.height) / logoBmp.width;
     g.save();
     g.globalAlpha = Math.min(1, u / 0.15) * (u > 0.85 ? (1 - u) / 0.15 : 1);
     g.translate(W / 2, H * 0.4);
     g.scale(s, s);
-    g.shadowColor = 'rgba(150,170,255,0.9)';
-    g.shadowBlur = 22;
-    g.drawImage(artekium, -w / 2, -h / 2, w, h);
+    g.drawImage(logoBmp, -w / 2, -h / 2, w, h);
     g.restore();
   }
 
