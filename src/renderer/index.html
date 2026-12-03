@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-p2wJOWN8rB9YvERkPNjvIDxkJTxs+fOHzf3zG8iFAQc='; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-p2wJOWN8rB9YvERkPNjvIDxkJTxs+fOHzf3zG8iFAQc='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' blob:; font-src 'self'"
     />
     <title>Vectrix Console</title>
     <script type="importmap">{"imports":{"three":"../../node_modules/three/build/three.module.js","three/addons/":"../../node_modules/three/examples/jsm/"}}</script>
@@ -46,7 +46,13 @@
             <svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></svg>
           </button>
         </div>
-        <ul class="session-list" id="session-list"></ul>
+        <div class="session-scroll">
+          <ul class="session-list" id="session-list"></ul>
+          <div class="ext-head" id="ext-head" hidden>
+            <span>EN OTRAS TERMINALES</span><span class="count" id="ext-count">0</span>
+          </div>
+          <ul class="session-list ext-list" id="ext-list"></ul>
+        </div>
         <div class="sidebar-foot">
           <kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>T</kbd> nueva
           <span class="dot-sep">·</span>
@@ -67,6 +73,19 @@
           </div>
         </div>
         <div class="terminals" id="terminals"></div>
+        <div class="ext-view" id="ext-view" hidden>
+          <div class="ext-top">
+            <span class="sh-status" id="ext-status"></span>
+            <div class="ext-id">
+              <span class="ext-t" id="ext-title"></span>
+              <span class="ext-c" id="ext-cwd"></span>
+            </div>
+            <span class="ext-note" id="ext-note"></span>
+            <button class="primary" id="ext-adopt">Traer a la consola</button>
+          </div>
+          <div class="ext-banner" id="ext-banner">Abierta en otra terminal · solo lectura, se actualiza sola</div>
+          <div class="ext-log" id="ext-log"></div>
+        </div>
         <div class="taller" id="taller" hidden>
           <canvas></canvas>
           <div class="taller-tip" hidden></div>

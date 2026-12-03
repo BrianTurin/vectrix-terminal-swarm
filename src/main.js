@@ -224,6 +224,44 @@ ipcMain.handle('update:check', () => updater?.check() ?? null);
 ipcMain.handle('update:latest', () => updater?.latest() ?? null);
 ipcMain.handle('update:apply', () => updater?.apply() ?? { ok: false, error: 'no disponible' });
 ipcMain.handle('taller:get', () => taller?.state() || []);
+ipcMain.handle('taller:transcript', (_e, id, agentId) => taller?.transcript(id, agentId) || []);
+
+// Traer a la consola una sesión abierta en otra terminal: se cierra allá (SIGTERM, la conversación
+// ya está en disco) y se reanuda acá con --resume. Dos procesos sobre la misma conversación la rompen.
+ipcMain.handle('taller:adopt', async (_e, id, size) => {
+  const p = (taller?.state() || []).find((x) => x.id === id);
+  if (!p) return { error: 'La sesión ya no está abierta' };
+  for (const { meta } of sessions.values()) if (meta.claudeSessionId === id) return { error: 'Ya está en la consola' };
+  const alive = () => {
+    try {
+      process.kill(p.pid, 0);
+      return true;
+    } catch (e) {
+      return e.code === 'EPERM';
+    }
+  };
+  try {
+    process.kill(p.pid, 'SIGTERM');
+  } catch (e) {
+    if (e.code !== 'ESRCH') return { error: `No se pudo cerrar la sesión de allá (${e.code})` };
+  }
+  for (let i = 0; i < 60 && alive(); i++) await new Promise((r) => setTimeout(r, 100));
+  if (alive()) return { error: 'La sesión de allá no se cerró; cerrala a mano y probá de nuevo' };
+  const meta = {
+    id: crypto.randomUUID(),
+    claudeSessionId: id,
+    name: p.name || path.basename(p.cwd || HOME),
+    cwd: p.cwd && fs.existsSync(p.cwd) ? p.cwd : HOME,
+    title: p.title || '',
+    createdAt: Date.now(),
+    lastActivity: Date.now(),
+    running: false,
+  };
+  sessions.set(meta.id, { meta, proc: null });
+  const out = spawnClaude(meta, size);
+  saveStore();
+  return { meta: out };
+});
 ipcMain.handle('ui:get-active', () => activeId);
 ipcMain.on('ui:set-active', (_e, id) => {
   if (activeId === id || !sessions.has(id)) return;

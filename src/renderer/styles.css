@@ -158,6 +158,34 @@ kbd {
   list-style: none; margin: 0; padding: 4px 8px 8px;
   flex: 1; overflow-y: auto;
 }
+/* sesiones de la consola + las abiertas en otras terminales, en un solo scroll */
+.session-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.session-scroll .session-list { flex: none; overflow: visible; }
+.ext-head {
+  display: flex; align-items: center; gap: 8px; margin: 8px 8px 0; padding: 12px 8px 4px;
+  border-top: 1px solid var(--line); font: 600 10.5px var(--mono); letter-spacing: 0.12em; color: var(--faint);
+}
+.ext-head[hidden] { display: none; }
+.session.ext .s-name { color: var(--muted); }
+.session.ext.active .s-name { color: var(--text); }
+body.ext-on #session-list .session.active { background: none; border-color: transparent; }
+body.ext-on #session-list .session.active::before { display: none; }
+.ext-view { position: absolute; inset: 0; z-index: 15; background: var(--bg); display: flex; flex-direction: column; }
+.ext-view[hidden] { display: none; }
+.ext-top { flex: none; display: flex; align-items: center; gap: 14px; padding: 10px 18px; border-bottom: 1px solid var(--line); min-height: 44px; }
+.ext-id { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.ext-t { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ext-c { font: 11px var(--mono); color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ext-note { font-size: 12px; color: var(--muted); max-width: 360px; text-align: right; }
+.ext-note.err { color: var(--danger); }
+#ext-adopt.armed { background: var(--attention); color: #1a1200; }
+.ext-banner { flex: none; padding: 6px 18px; font: 11px var(--mono); color: var(--faint); background: var(--panel); border-bottom: 1px solid var(--line); }
+.ext-log { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 24px 24px; display: flex; flex-direction: column; gap: 8px; }
+.ext-msg { flex: none; max-width: min(900px, 85%); white-space: pre-wrap; word-break: break-word; line-height: 1.5; font-size: 13px; padding: 8px 12px; border-radius: 9px; }
+.ext-msg.user { align-self: flex-end; background: oklch(0.45 0.13 250 / 0.22); border: 1px solid oklch(0.6 0.14 250 / 0.3); }
+.ext-msg.assistant { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); }
+.ext-msg.tool { align-self: flex-start; font: 11.5px var(--mono); color: var(--faint); padding: 1px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.ext-empty { margin: auto; color: var(--faint); font-size: 13px; }
 .session-list::-webkit-scrollbar, .folder-list::-webkit-scrollbar { width: 8px; }
 .session-list::-webkit-scrollbar-thumb, .folder-list::-webkit-scrollbar-thumb {
   background: var(--panel-3); border-radius: 4px;
@@ -518,3 +546,33 @@ body.view-taller .stage-head, body.view-taller .terminals, body.view-taller .emp
 }
 .vx-truck-prod { background: rgba(224, 72, 62, 0.95); box-shadow: 0 0 16px rgba(224, 72, 62, 0.7); }
 .vx-truck-test { background: rgba(240, 179, 35, 0.95); color: #1a1200; box-shadow: 0 0 16px rgba(240, 179, 35, 0.6); }
+
+/* subagentes colgando de su sesión */
+.sub {
+  position: relative; display: grid; grid-template-columns: 14px 10px 1fr; column-gap: 6px; row-gap: 1px;
+  margin: -2px 0 4px 18px; padding: 4px 8px 5px 4px; border-radius: 7px; cursor: pointer; font-size: 12px;
+}
+.sub:hover { background: rgba(255, 255, 255, 0.03); }
+.sub.active { background: oklch(0.45 0.13 250 / 0.18); }
+.sub-branch { grid-row: 1 / 3; border-left: 1px solid var(--line); border-bottom: 1px solid var(--line); border-bottom-left-radius: 6px; height: 11px; margin-left: 4px; }
+.sub .s-dot { grid-column: 2; grid-row: 1; width: 6px; height: 6px; }
+.sub.st-done .s-dot { background: var(--done); opacity: 0.5; box-shadow: none; }
+.sub-name { grid-column: 3; color: var(--text); line-height: 1.35; word-break: break-word; }
+.sub.st-done .sub-name { color: var(--muted); }
+.sub-meta { grid-column: 3; font: 10.5px var(--mono); color: var(--faint); }
+/* nombres completos: hasta 3 líneas en vez de cortar con … */
+.session .s-name, .session .s-title {
+  white-space: normal; word-break: break-word; line-height: 1.3;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
+}
+.ext-t { white-space: normal; }
+/* etiquetas 3D: hasta 2 líneas; con el robot bajo el mouse, el nombre entero */
+.vx-name { white-space: normal; max-width: 230px; border-radius: 9px; line-height: 1.3; }
+.vx-name i { flex: none; }
+.vx-name span {
+  white-space: normal; word-break: break-word;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.vx-tag.hover .vx-name { max-width: 420px; }
+.vx-tag.hover .vx-name span { -webkit-line-clamp: unset; display: block; }
+#ext-adopt[hidden] { display: none; }

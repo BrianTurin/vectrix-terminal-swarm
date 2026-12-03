@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('vx', {
   updateLatest: () => ipcRenderer.invoke('update:latest'),
   updateApply: () => ipcRenderer.invoke('update:apply'),
   tallerState: () => ipcRenderer.invoke('taller:get'),
+  transcript: (id, agentId) => ipcRenderer.invoke('taller:transcript', id, agentId),
+  adopt: (id, size) => ipcRenderer.invoke('taller:adopt', id, size),
   getActive: () => ipcRenderer.invoke('ui:get-active'),
   setActive: (id) => ipcRenderer.send('ui:set-active', id),
   suggested: () => ipcRenderer.invoke('folders:suggested'),

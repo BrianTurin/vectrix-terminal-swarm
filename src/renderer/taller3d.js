@@ -318,8 +318,36 @@ const wallMats = [];
 const interiorLights = [];
 const screens = [];
 
+// isologo real de Vectrix (assets/vectrix-isologo.svg, en negro): se tiñe de azul y se redibujan los carteles
+const isoImg = new Image();
+const isoSigns = [];
+let isoTinted = null;
+isoImg.onload = () => {
+  const c = document.createElement('canvas');
+  c.width = 330;
+  c.height = 264;
+  const x = c.getContext('2d');
+  x.drawImage(isoImg, 0, 0, c.width, c.height);
+  x.globalCompositeOperation = 'source-in';
+  const gr = x.createLinearGradient(0, 0, c.width, c.height);
+  gr.addColorStop(0, '#7cc4ff');
+  gr.addColorStop(1, '#2f6fd6');
+  x.fillStyle = gr;
+  x.fillRect(0, 0, c.width, c.height);
+  isoTinted = c;
+  for (const f of isoSigns) f();
+};
+isoImg.src = '../../assets/vectrix-isologo.svg';
 function signTexture(name, sub) {
-  return canvasTex(1024, 192, (c, w, h) => {
+  const tex = canvasTex(1024, 192, (c, w, h) => drawSign(c, w, h, name, sub));
+  isoSigns.push(() => {
+    drawSign(tex.image.getContext('2d'), 1024, 192, name, sub);
+    tex.needsUpdate = true;
+  });
+  return tex;
+}
+function drawSign(c, w, h, name, sub) {
+  {
     const g = c.createLinearGradient(0, 0, 0, h);
     g.addColorStop(0, '#0d1a33');
     g.addColorStop(1, '#081022');
@@ -328,15 +356,18 @@ function signTexture(name, sub) {
     c.strokeStyle = '#2f6fd6';
     c.lineWidth = 6;
     c.strokeRect(3, 3, w - 6, h - 6);
-    // isologo V
-    c.strokeStyle = '#5fb4ff';
-    c.lineWidth = 16;
-    c.lineJoin = 'round';
-    c.beginPath();
-    c.moveTo(48, 56);
-    c.lineTo(92, 136);
-    c.lineTo(136, 56);
-    c.stroke();
+    // isologo V (el real cuando carga; mientras, un trazo provisorio)
+    if (isoTinted) c.drawImage(isoTinted, 34, 40, 125, 100);
+    else {
+      c.strokeStyle = '#5fb4ff';
+      c.lineWidth = 16;
+      c.lineJoin = 'round';
+      c.beginPath();
+      c.moveTo(48, 56);
+      c.lineTo(92, 136);
+      c.lineTo(136, 56);
+      c.stroke();
+    }
     c.fillStyle = '#eaf2ff';
     c.font = '800 70px Roboto, sans-serif';
     c.textBaseline = 'middle';
@@ -344,7 +375,7 @@ function signTexture(name, sub) {
     c.fillStyle = '#8fb4e6';
     c.font = '500 34px "JetBrains Mono Variable", monospace';
     c.fillText(sub, 172, 148);
-  });
+  }
 }
 
 function floorTexture(seed) {
@@ -391,6 +422,87 @@ function codeTexture() {
   }, { repeat: [1, 0.45] });
   screens.push(t);
   return t;
+}
+
+// --- salón del concesionario ---
+function tileTexture() {
+  return canvasTex(512, 512, (c, w, h) => {
+    c.fillStyle = '#eceae6';
+    c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 900; i++) {
+      const v = 225 + rand() * 25;
+      c.fillStyle = `rgba(${v},${v - 2},${v - 6},0.35)`;
+      c.fillRect(rand() * w, rand() * h, 6, 6);
+    }
+    c.strokeStyle = 'rgba(150,150,150,0.35)';
+    c.lineWidth = 2;
+    for (let k = 0; k <= 4; k++) {
+      c.beginPath();
+      c.moveTo((k * w) / 4, 0);
+      c.lineTo((k * w) / 4, h);
+      c.moveTo(0, (k * h) / 4);
+      c.lineTo(w, (k * h) / 4);
+      c.stroke();
+    }
+  }, { repeat: [3, 2] });
+}
+function panelTexture() {
+  return canvasTex(512, 256, (c, w, h) => {
+    c.fillStyle = '#f3f5f8';
+    c.fillRect(0, 0, w, h);
+    c.fillStyle = 'rgba(120,130,145,0.18)';
+    for (let x = 0; x < w; x += 128) c.fillRect(x, 0, 2, h);
+    c.fillStyle = '#2f6fd6';
+    c.fillRect(0, h - 22, w, 6);
+  }, { repeat: [2, 1] });
+}
+function sofa(x, z, p, faceZ) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = faceZ > 0 ? 0 : Math.PI;
+  p.add(g);
+  const fab = new THREE.MeshStandardMaterial({ color: 0x2d3a4f, roughness: 0.85 });
+  rbox(1.7, 0.3, 0.7, 0.08, fab, 0, 0.3, 0, g);
+  rbox(1.7, 0.45, 0.16, 0.07, fab, 0, 0.6, -0.28, g);
+  for (const sx of [-0.85, 0.85]) rbox(0.16, 0.42, 0.7, 0.06, fab, sx, 0.4, 0, g);
+  for (const sx of [-0.4, 0.4]) rbox(0.76, 0.1, 0.56, 0.05, new THREE.MeshStandardMaterial({ color: 0x3a4a63, roughness: 0.8 }), sx, 0.5, 0.05, g);
+  // mesita con revistas
+  rbox(0.7, 0.04, 0.4, 0.02, M.white, 0, 0.36, 0.75, g);
+  for (const sx of [-0.25, 0.25]) cyl(0.025, 0.025, 0.34, M.steel, sx, 0.17, 0.75, g);
+  box(0.24, 0.015, 0.17, glow(0x5fb4ff, 0.4), -0.1, 0.39, 0.75, g);
+  return g;
+}
+function plant(x, z, p) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  p.add(g);
+  cyl(0.22, 0.17, 0.5, M.white, 0, 0.37, 0, g, 24);
+  const leaf = new THREE.MeshStandardMaterial({ color: 0x2f7a43, roughness: 0.7 });
+  for (let i = 0; i < 7; i++) {
+    const a = (i / 7) * Math.PI * 2;
+    const l = sph(0.17, leaf, Math.cos(a) * 0.12, 0.85 + (i % 3) * 0.13, Math.sin(a) * 0.12, g);
+    l.scale.set(0.7, 1.6, 0.7);
+    l.rotation.set(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5);
+  }
+  return g;
+}
+// exhibidor de llantas (en el puesto "estante" del concesionario)
+function rimDisplay(x, z, p, faceZ) {
+  const g = new THREE.Group();
+  g.position.set(x, 0, z);
+  g.rotation.y = faceZ > 0 ? 0 : Math.PI;
+  p.add(g);
+  rbox(1.9, 2.2, 0.25, 0.04, M.white, 0, 1.1, -0.1, g);
+  box(1.8, 0.03, 0.05, glow(0x5fb4ff, 1.5), 0, 2.15, 0.04, g);
+  for (const [rx, ry] of [[-0.5, 1.55], [0.5, 1.55], [-0.5, 0.65], [0.5, 0.65]]) {
+    const tire = new THREE.Mesh(new THREE.TorusGeometry(0.28, 0.1, 12, 32), M.rubber);
+    tire.position.set(rx, ry, 0.12);
+    tire.castShadow = true;
+    g.add(tire);
+    const rim = cyl(0.22, 0.22, 0.08, M.steel, rx, ry, 0.12, g, 10);
+    rim.rotation.x = Math.PI / 2;
+  }
+  return g;
 }
 
 function shelfUnit(x, z, p, rot = 0) {
@@ -830,9 +942,12 @@ for (const b of BUILDINGS) {
   b.dir = dir;
   buildingByKey[b.key] = b;
 
+  const fancy = b.key === 'concesionario'; // salón de ventas: claro, limpio y brillante
   // piso
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0x6a7079, roughness: 0.7, metalness: 0.05 });
-  floorMats.push(floorMat);
+  const floorMat = fancy
+    ? new THREE.MeshPhysicalMaterial({ map: tileTexture(), color: 0xffffff, roughness: 0.14, clearcoat: 0.7, clearcoatRoughness: 0.08 })
+    : new THREE.MeshStandardMaterial({ color: 0x6a7079, roughness: 0.7, metalness: 0.05 });
+  if (!fancy) floorMats.push(floorMat);
   const floor = box(BW, 0.12, BD, floorMat, b.cx, 0.06, cz, g);
   // demarcación pintada encima del hormigón
   const lines = new THREE.Mesh(new THREE.PlaneGeometry(BW, BD), new THREE.MeshStandardMaterial({ map: floorTexture(b.key), transparent: true, roughness: 0.6, polygonOffset: true, polygonOffsetFactor: -2 }));
@@ -840,7 +955,7 @@ for (const b of BUILDINGS) {
   lines.position.set(b.cx, 0.122, cz);
   lines.receiveShadow = true;
   if (!north) lines.rotation.z = Math.PI;
-  g.add(lines);
+  if (!fancy) g.add(lines);
   floor.castShadow = false;
   if (!north) floor.rotation.y = Math.PI;
   // paredes: la del norte alta, la del sur baja (corte para ver adentro desde la cámara)
@@ -857,8 +972,11 @@ for (const b of BUILDINGS) {
     c.fillStyle = '#2f6fd6';
     c.fillRect(0, h - 26, w, 10);
   }, { repeat: [2, 1] });
-  const wallMat = new THREE.MeshStandardMaterial({ map: ribs, roughness: 0.75 });
-  wallMats.push(wallMat);
+  const wallMat = fancy
+    ? new THREE.MeshPhysicalMaterial({ map: panelTexture(), roughness: 0.3, clearcoat: 0.4 })
+    : new THREE.MeshStandardMaterial({ map: ribs, roughness: 0.75 });
+  if (!fancy) wallMats.push(wallMat);
+  const trim = fancy ? M.white : M.wallDark;
   box(BW, wallH, 0.2, wallMat, b.cx, wallH / 2, back, g);
   for (const sx of [-BW / 2, BW / 2]) {
     const sideH = north ? wallH : 0.9;
@@ -866,23 +984,34 @@ for (const b of BUILDINGS) {
   }
   if (north) {
     // columnas del frente, viga y cartel
-    for (const sx of [-BW / 2, BW / 2]) box(0.3, 4.4, 0.3, M.wallDark, b.cx + sx, 2.2, front, g);
-    box(BW + 0.3, 0.3, 0.3, M.wallDark, b.cx, 4.3, front, g);
+    for (const sx of [-BW / 2, BW / 2]) box(0.3, 4.4, 0.3, trim, b.cx + sx, 2.2, front, g);
+    box(BW + 0.3, 0.3, 0.3, trim, b.cx, 4.3, front, g);
     signPanel(b, g, b.cx, 5.0, back + 0.12, 7, 1.3);
     // cabriadas del techo (sin techo, se ve desde arriba)
-    for (let k = -2; k <= 2; k++) box(0.12, 0.25, BD, M.steel, b.cx + k * 2.4, 4.3, cz, g);
+    for (let k = -2; k <= 2; k++) box(0.12, 0.25, BD, fancy ? M.white : M.steel, b.cx + k * 2.4, 4.3, cz, g);
   } else {
     signPanel(b, g, b.cx, 0.5, back + 0.2, 5.4, 1.0);
     // portón del frente (laterales)
     for (const sx of [-BW / 2, BW / 2]) box(0.3, 0.9, 0.3, M.wallDark, b.cx + sx, 0.45, front, g);
   }
   // luminarias de techo
-  for (const sx of [-3.5, 3.5]) {
-    const lp = box(2.2, 0.06, 0.3, glow(0xeaf2ff, 1.8), b.cx + sx, north ? 3.9 : 3.2, cz, g);
-    lp.castShadow = false;
-    if (!north) lp.visible = false;
+  if (fancy) {
+    // spots redondos empotrados en las cabriadas
+    for (let k = -2; k <= 2; k++) {
+      for (const dz of [-2.4, 0, 2.4]) {
+        const sp = cyl(0.16, 0.16, 0.04, glow(0xfff6e8, 2.2), b.cx + k * 2.4, 4.16, cz + dz, g, 20);
+        sp.castShadow = false;
+      }
+    }
+  } else {
+    for (const sx of [-3.5, 3.5]) {
+      const lp = box(2.2, 0.06, 0.3, glow(0xeaf2ff, 1.8), b.cx + sx, north ? 3.9 : 3.2, cz, g);
+      lp.castShadow = false;
+      if (!north) lp.visible = false;
+    }
   }
-  const il = new THREE.PointLight(0xe6efff, 30, 16, 1.4);
+  const il = new THREE.PointLight(fancy ? 0xfff4e4 : 0xe6efff, 30, 16, 1.4);
+  il.userData.k = fancy ? 1.7 : 1;
   il.position.set(b.cx, north ? 3.7 : 3.4, cz);
   g.add(il);
   interiorLights.push(il);
@@ -890,10 +1019,19 @@ for (const b of BUILDINGS) {
   // estaciones fijas
   const zAt = (d) => back - dir * d;
   const faceIn = -dir; // hacia la calle
-  shelfUnit(b.cx + STATIONS.shelf.x, zAt(0.5), g, 0);
+  if (fancy) rimDisplay(b.cx + STATIONS.shelf.x, zAt(0.45), g, faceIn);
+  else shelfUnit(b.cx + STATIONS.shelf.x, zAt(0.5), g, 0);
   wallPhone(b.cx + STATIONS.phone.x, zAt(0.12), g, faceIn);
   pcDesk(b.cx + STATIONS.pc.x, zAt(0.5), g, faceIn);
-  bench(b.cx + STATIONS.bench.x, zAt(0.4), g, faceIn);
+  if (fancy) {
+    sofa(b.cx + STATIONS.bench.x, zAt(0.45), g, faceIn);
+    for (const [px, d] of [[-BW / 2 + 0.6, BD - 0.6], [BW / 2 - 0.6, BD - 0.6], [-BW / 2 + 0.6, 0.6], [BW / 2 - 0.6, 0.6]]) plant(b.cx + px, zAt(d), g);
+    // logo grande en la pared del fondo
+    const logo = new THREE.Mesh(new THREE.PlaneGeometry(3.3, 0.62), new THREE.MeshBasicMaterial({ map: signTexture('VECTRIX', 'concesionario oficial'), transparent: true }));
+    logo.position.set(b.cx - 0.6, 3.25, back - dir * 0.12);
+    logo.rotation.y = north ? 0 : Math.PI;
+    g.add(logo);
+  } else bench(b.cx + STATIONS.bench.x, zAt(0.4), g, faceIn);
   const wz = zAt(2.6);
   if (b.key === 'taller') liftWithCar(g, b.cx + STATIONS.work.x, wz, 0x2f6fd6);
   else if (b.key === 'concesionario') showroom(g, b.cx + STATIONS.work.x, wz);
@@ -1231,8 +1369,6 @@ function makeLabel(v) {
   el.className = 'vx-tag';
   // .vx-tag-in se desplaza aparte (declutter) porque CSS2DRenderer pisa el transform de .vx-tag
   el.innerHTML = '<div class="vx-tag-in"><div class="vx-bubble" hidden></div><div class="vx-name"><i></i><span></span></div></div>';
-  el.addEventListener('pointerenter', () => showTip(v));
-  el.addEventListener('pointerleave', hideTip);
   el.addEventListener('click', () => openTerminal(v));
   const obj = new CSS2DObject(el);
   obj.position.set(0, 2.05, 0);
@@ -1719,7 +1855,7 @@ function lighting() {
   const night = 1 - day;
   lampLights.forEach((l) => (l.intensity = night * 35));
   lamps.forEach((l) => (l.head.emissiveIntensity = night * 4 + 0.2));
-  interiorLights.forEach((l) => (l.intensity = 4 + night * 16));
+  interiorLights.forEach((l) => (l.intensity = (4 + night * 16) * (l.userData.k || 1)));
   cityMat.emissiveIntensity = 0.15 + night * 0.9;
   renderer.toneMappingExposure = lerp(0.95, 0.8, day);
 }
@@ -1731,7 +1867,7 @@ function lighting() {
 const ASSET = '../../assets/agentes/';
 // materiales de carrocería de cada modelo (del garage de PartScope) y el color de fábrica elegido
 const PAINT = {
-  'renault-duster': { mats: ['Matte__FFCC0000__env_4_spec'], hex: '#a01d22', dark: ['tread__spec', 'wheel__spec'] }, // Rojo Fuego
+  'renault-duster': { mats: ['Matte__FFCC0000__env_4_spec'], hex: '#a01d22' }, // Rojo Fuego
 };
 const gltfLoader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder); // los autos vienen comprimidos
 const texLoader = new THREE.TextureLoader();
@@ -1869,6 +2005,7 @@ function loadAssets() {
     place(slot.userData.prop, 0.75, at).then((o) => o && (slot.visible = false));
   }
   for (const b of BUILDINGS) {
+    if (b.key === 'concesionario') continue;
     const z = b.front + b.dir * 0.7;
     place('barrel_03', 0.6, new THREE.Vector3(b.cx + BW / 2 - 0.6, 0.12, z));
     place('barrel_03', 0.6, new THREE.Vector3(b.cx + BW / 2 - 1.25, 0.12, z));
@@ -2027,14 +2164,13 @@ function showTip(v) {
   tip.style.top = `${Math.max(8, r.top - rr.top - 20)}px`;
   tip.hidden = false;
 }
-// el robot o su etiqueta se mueven solos: si ya no están bajo el mouse, el detalle se cierra
+// qué robot hay bajo el puntero, mirado en cada cuadro: si el robot camina o el mouse se va, se cierra
 let tipCheck = 0;
 function checkTip() {
-  if (!hover || ++tipCheck % 6) return;
-  if (!agents.has(hover.id) || !mouseAt) return hideTip();
-  const el = document.elementFromPoint(mouseAt.clientX, mouseAt.clientY);
-  if (el && (hover.label.el.contains(el) || tip.contains(el))) return;
-  if (pickAgent(mouseAt) !== hover) hideTip();
+  if (++tipCheck % 3) return;
+  const v = mouseAt ? pickAgent(mouseAt) : null;
+  if (v !== hover) v ? showTip(v) : hideTip();
+  labels.domElement.style.cursor = v ? 'pointer' : 'grab';
 }
 function hideTip() {
   hover = null;
@@ -2055,7 +2191,12 @@ function pickAgent(e) {
   ndc.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1);
   ray.setFromCamera(ndc, camera);
   const roots = [...agents.values()].filter((v) => !v.leaving).map((v) => v.root);
-  const hit = ray.intersectObjects(roots, true)[0];
+  // el raycaster no mira la visibilidad: piezas ocultas (caja, teléfono) no cuentan
+  const shown = (o) => {
+    for (; o; o = o.parent) if (!o.visible) return false;
+    return true;
+  };
+  const hit = ray.intersectObjects(roots, true).find((h) => shown(h.object));
   if (!hit) return null;
   let o = hit.object;
   while (o && !roots.includes(o)) o = o.parent;
@@ -2063,19 +2204,14 @@ function pickAgent(e) {
 }
 let downAt = null;
 labels.domElement.addEventListener('pointerdown', (e) => (downAt = [e.clientX, e.clientY]));
+// el detalle sale solo con el puntero sobre un robot; se recalcula en cada cuadro (ver checkTip)
 let mouseAt = null;
-labels.domElement.addEventListener('pointerleave', () => {
-  mouseAt = null;
-  hideTip();
+addEventListener('pointermove', (e) => {
+  const inside = labels.domElement.contains(e.target) && !e.buttons;
+  mouseAt = inside ? { clientX: e.clientX, clientY: e.clientY } : null;
 });
-labels.domElement.addEventListener('pointermove', (e) => {
-  mouseAt = { clientX: e.clientX, clientY: e.clientY };
-  if (e.buttons) return;
-  const v = pickAgent(e);
-  if (v && v !== hover) showTip(v);
-  else if (!v && hover && !e.target.closest('.vx-tag')) hideTip();
-  labels.domElement.style.cursor = v ? 'pointer' : 'grab';
-});
+labels.domElement.addEventListener('pointerleave', () => (mouseAt = null));
+addEventListener('blur', () => (mouseAt = null));
 labels.domElement.addEventListener('click', (e) => {
   if (downAt && Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4) return;
   const v = pickAgent(e);
@@ -2126,6 +2262,13 @@ window.setView = setView;
 window.vxTaller = {
   ship: (id, kind = 'test', detail = '') => shipFor(id, kind, detail),
   ships: () => [...ships.values()].map((x) => ({ x: +x.g.position.x.toFixed(1), z: x.g.position.z, state: x.state, boxes: x.boxes, vis: x.g.visible, inScene: !!x.g.parent })),
+  screen: (id) => {
+    const v = agents.get(id);
+    if (!v) return null;
+    const w = v.root.position.clone().add(new THREE.Vector3(0, 1.1, 0)).project(camera);
+    const r = labels.domElement.getBoundingClientRect();
+    return [Math.round(r.left + ((w.x + 1) / 2) * r.width), Math.round(r.top + ((1 - w.y) / 2) * r.height)];
+  },
   shipDone: (id) => ships.get(id) && (ships.get(id).done = true),
   debug: () => [...agents.values()].map((v) => ({ id: v.id, x: +v.root.position.x.toFixed(2), z: +v.root.position.z.toFixed(2), route: v.route, st: v.station, b: v.building, leaving: v.leaving, exiting: v.exiting })),
   setHour: (h) => {

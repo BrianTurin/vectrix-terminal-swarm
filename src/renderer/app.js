@@ -210,6 +210,7 @@ async function closeOrRemove(id) {
 
 function select(id) {
   if (!S.has(id)) return;
+  window.vxExt?.close();
   activeId = id;
   vx.setActive(id);
   const s = S.get(id);
@@ -255,6 +256,7 @@ function sessionItem(s, idx) {
            <button data-act="remove" class="danger" title="Quitar de la lista">${ICONS.remove}</button>`}
     </span>`;
   li.querySelector('.s-name').textContent = s.meta.name;
+  li.title = [s.meta.name, s.meta.title, shortPath(s.meta.cwd)].filter(Boolean).join('\n');
   li.querySelector('.s-title').textContent = s.meta.title && s.meta.title !== s.meta.name ? s.meta.title : '';
   li.querySelector('.s-cwd').textContent = repoPath(s.meta.cwd);
   li.querySelector('.s-branch').textContent = s.meta.branch ? `⎇ ${s.meta.branch}` : '';
@@ -267,7 +269,7 @@ function render() {
 
   const list = $('session-list');
   if (!list.querySelector('input')) {
-    list.replaceChildren(...order.map((id, i) => sessionItem(S.get(id), i)));
+    list.replaceChildren(...order.flatMap((id, i) => [sessionItem(S.get(id), i), ...subRows(S.get(id).meta.claudeSessionId)]));
   }
   $('count').textContent = order.length;
 
@@ -358,6 +360,7 @@ new ResizeObserver(() => fitActive()).observe($('terminals'));
 
 // ---------- sidebar interacción ----------
 $('session-list').addEventListener('click', (e) => {
+  if (e.target.closest('.sub')) return; // subagentes: los maneja el bloque de abajo
   const li = e.target.closest('.session');
   if (!li) return;
   const id = li.dataset.id;
@@ -623,4 +626,211 @@ document.querySelector('.titlebar').addEventListener('dblclick', (e) => {
       btn.textContent = 'Reintentar';
     }
   };
+})();
+
+// ---------- subagentes de cada sesión ----------
+// TALLER_BY_ID: presencia de todas las sesiones de la PC (incluye sus subagentes, leídos de disco).
+var TALLER_BY_ID = new Map();
+function subRows(claudeId) {
+  const subs = TALLER_BY_ID?.get(claudeId)?.subagents || [];
+  return subs.map((a) => {
+    const li = document.createElement('li');
+    li.className = `sub ${a.running ? 'st-working' : 'st-done'}`;
+    li.dataset.parent = claudeId;
+    li.dataset.agent = a.agentId;
+    li.innerHTML = '<span class="sub-branch"></span><span class="s-dot"></span><span class="sub-name"></span><span class="sub-meta"></span>';
+    li.querySelector('.sub-name').textContent = a.description;
+    li.querySelector('.sub-meta').textContent = `${a.type && a.type !== 'general-purpose' ? a.type + ' · ' : ''}${a.running ? 'trabajando' : 'terminó'} · ${ago(a.at)}`;
+    li.title = `${a.description}\n${a.type || 'subagente'}${a.model ? ' · ' + a.model : ''}`;
+    return li;
+  });
+}
+document.addEventListener('click', (e) => {
+  const li = e.target.closest('.sub[data-agent]');
+  if (li) window.vxExt?.open(li.dataset.parent, li.dataset.agent);
+});
+
+// ---------- sesiones abiertas en otras terminales ----------
+// Todas las sesiones vivas de Claude Code de la PC (presencia del Taller) que no son de la consola.
+// Se ven en solo lectura; "Traer a la consola" la cierra allá y la reanuda acá.
+(() => {
+  const list = $('ext-list');
+  const view = $('ext-view');
+  const log = $('ext-log');
+  const note = $('ext-note');
+  const btn = $('ext-adopt');
+  let all = [];
+  let ext = [];
+  let current = null;
+  let currentAgent = '';
+  let poll = null;
+  let armTimer = null;
+  let lastSig = '';
+
+  const stateOf = (a) => (a.activity?.waiting ? 'attention' : a.status === 'busy' ? 'working' : 'idle');
+  const LABEL = { working: 'trabajando', attention: 'esperando', idle: 'lista' };
+
+  function renderList() {
+    const own = new Set([...S.values()].map((s) => s.meta.claudeSessionId));
+    ext = all.filter((a) => !own.has(a.id)).sort((a, b) => (b.startedAt || 0) - (a.startedAt || 0));
+    $('ext-head').hidden = !ext.length;
+    $('ext-count').textContent = ext.length;
+    list.replaceChildren(
+      ...ext.flatMap((a) => {
+        const st = stateOf(a);
+        const li = document.createElement('li');
+        li.className = `session ext st-${st}` + (a.id === current ? ' active' : '');
+        li.dataset.ext = a.id;
+        li.innerHTML = `<span class="s-dot"></span><span class="s-name"></span><span class="s-badge">${LABEL[st]}</span>
+          <span class="s-title"></span><span class="s-meta"><span class="s-cwd"></span><span class="s-ago"></span></span>`;
+        li.querySelector('.s-name').textContent = a.title || a.name;
+        li.querySelector('.s-title').textContent = a.title ? a.name : '';
+        li.querySelector('.s-cwd').textContent = repoPath(a.cwd);
+        li.querySelector('.s-ago').textContent = ago(a.activity?.at || a.updatedAt || a.startedAt);
+        li.title = [a.title, a.name, shortPath(a.cwd)].filter(Boolean).join('\n');
+        return [li, ...subRows(a.id)];
+      }),
+    );
+    document.querySelectorAll('.sub.active').forEach((x) => x.classList.remove('active'));
+    if (current) {
+      document.querySelector(`.sub[data-parent="${current}"][data-agent="${currentAgent}"]`)?.classList.add('active');
+      if (currentAgent) list.querySelector(`[data-ext="${current}"]`)?.classList.remove('active');
+    }
+    if (current && !all.some((a) => a.id === current)) close();
+    else if (current) head();
+  }
+
+  function head() {
+    const a = all.find((x) => x.id === current);
+    if (!a) return;
+    const own = !ext.some((x) => x.id === current);
+    const sub = currentAgent && (a.subagents || []).find((x) => x.agentId === currentAgent);
+    const st = sub ? (sub.running ? 'working' : 'idle') : stateOf(a);
+    $('ext-status').className = `sh-status st-${st}`;
+    $('ext-status').textContent = sub ? (sub.running ? 'trabajando' : 'terminó') : LABEL[st];
+    $('ext-title').textContent = sub ? sub.description : a.title || a.name;
+    $('ext-cwd').textContent = sub
+      ? `subagente${sub.type ? ' ' + sub.type : ''} de «${a.title || a.name}»`
+      : `${shortPath(a.cwd)} · sesión ${a.name} · pid ${a.pid}`;
+    $('ext-title').title = $('ext-title').textContent;
+    btn.hidden = !!currentAgent || own;
+    $('ext-banner').textContent = currentAgent
+      ? 'Subagente · solo lectura, se actualiza sola'
+      : 'Abierta en otra terminal · solo lectura, se actualiza sola';
+  }
+
+  async function load() {
+    if (!current) return;
+    const id = current;
+    const agent = currentAgent;
+    const items = await vx.transcript(id, agent || undefined);
+    if (id !== current || agent !== currentAgent) return;
+    const sig = items.length + '|' + (items.at(-1)?.text || '');
+    if (sig === lastSig) return;
+    lastSig = sig;
+    const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+    if (!items.length) {
+      log.innerHTML = '<div class="ext-empty">Todavía no hay mensajes en esta sesión.</div>';
+      return;
+    }
+    log.replaceChildren(
+      ...items.map((m) => {
+        const d = document.createElement('div');
+        d.className = `ext-msg ${m.role}`;
+        d.textContent = m.role === 'tool' ? `▸ ${m.text}` : m.text;
+        return d;
+      }),
+    );
+    if (atBottom || !log.dataset.seen) log.scrollTop = log.scrollHeight;
+    log.dataset.seen = '1';
+  }
+
+  function disarm() {
+    clearTimeout(armTimer);
+    btn.classList.remove('armed');
+    btn.textContent = 'Traer a la consola';
+  }
+
+  function open(id, agentId = '') {
+    if (document.body.classList.contains('view-taller')) setView('sesiones');
+    current = id;
+    currentAgent = agentId;
+    lastSig = '';
+    delete log.dataset.seen;
+    log.replaceChildren();
+    note.textContent = '';
+    note.className = 'ext-note';
+    disarm();
+    view.hidden = false;
+    document.body.classList.add('ext-on');
+    renderList();
+    load();
+    clearInterval(poll);
+    poll = setInterval(load, 2000);
+  }
+
+  function close() {
+    if (!current) return;
+    current = null;
+    currentAgent = '';
+    clearInterval(poll);
+    disarm();
+    view.hidden = true;
+    document.body.classList.remove('ext-on');
+    renderList();
+    requestAnimationFrame(() => fitActive());
+  }
+
+  btn.onclick = async () => {
+    if (!current) return;
+    if (!btn.classList.contains('armed')) {
+      // dos pasos: cierra el proceso de la otra terminal
+      btn.classList.add('armed');
+      btn.textContent = 'Confirmar';
+      note.className = 'ext-note';
+      note.textContent = 'Se cierra en la otra terminal y sigue acá con la misma conversación.';
+      armTimer = setTimeout(() => {
+        disarm();
+        note.textContent = '';
+      }, 6000);
+      return;
+    }
+    disarm();
+    btn.disabled = true;
+    note.textContent = 'Cerrando la sesión de allá…';
+    const r = await vx.adopt(current, termSize());
+    btn.disabled = false;
+    if (r?.error) {
+      note.className = 'ext-note err';
+      note.textContent = r.error;
+      return;
+    }
+    close();
+    addSession(r.meta);
+    renderList();
+  };
+
+  list.addEventListener('click', (e) => {
+    const li = e.target.closest('[data-ext]');
+    if (li) open(li.dataset.ext);
+  });
+  // los subagentes de las sesiones de la consola cuelgan de la lista principal: se redibuja si cambian
+  let subSig = '';
+  function setAll(l) {
+    all = l || [];
+    TALLER_BY_ID = new Map(all.map((a) => [a.id, a]));
+    renderList();
+    const sig = all.map((a) => a.id + ':' + (a.subagents || []).map((x) => x.agentId + (x.running ? '+' : '-')).join(',')).join('|');
+    if (sig !== subSig) {
+      subSig = sig;
+      render();
+    }
+  }
+  vx.on('taller:state', setAll);
+  vx.tallerState().then(setAll);
+  setInterval(() => {
+    renderList();
+    render();
+  }, 30000); // refresca los "hace X"
+  window.vxExt = { open, close };
 })();

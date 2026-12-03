@@ -62,6 +62,96 @@ function taskTitle(id, cwd) {
 }
 const MAX_BODY = 16 * 1024;
 
+// Conversación de una sesión (para verla desde la consola aunque esté abierta en otra terminal):
+// mensajes del usuario, respuestas y herramientas, de la cola del transcript. Sin subagentes.
+const LOG_TAIL = 768 * 1024;
+const clip = (t, n) => (t.length > n ? t.slice(0, n) + '…' : t);
+function toolSummary(name, input = {}) {
+  const v = input.command || input.file_path || input.pattern || input.url || input.description || input.prompt || input.query || '';
+  return `${name}${v ? ' · ' + clip(String(v).replace(/\s+/g, ' '), 140) : ''}`;
+}
+// Subagentes: Claude Code guarda cada uno en <transcript sin .jsonl>/subagents/agent-<id>.jsonl con un
+// .meta.json al lado (descripción, tipo, finished). Activo = sin terminar y escrito hace poco.
+const subMeta = new Map(); // archivo meta → { mtime, data }
+const SUB_STALE = 15 * 60 * 1000;
+const SUB_DONE_SHOW = 5 * 60 * 1000;
+function subagentsOf(transcript) {
+  if (!transcript) return [];
+  const dir = path.join(transcript.replace(/\.jsonl$/, ''), 'subagents');
+  let files;
+  try {
+    files = fs.readdirSync(dir).filter((f) => f.endsWith('.meta.json'));
+  } catch {
+    return [];
+  }
+  const now = Date.now();
+  const out = [];
+  for (const f of files) {
+    const mf = path.join(dir, f);
+    const agentId = f.replace(/^agent-/, '').replace(/\.meta\.json$/, '');
+    try {
+      const ms = fs.statSync(mf).mtimeMs;
+      let c = subMeta.get(mf);
+      if (!c || c.mtime !== ms) {
+        c = { mtime: ms, data: JSON.parse(fs.readFileSync(mf, 'utf8')) };
+        subMeta.set(mf, c);
+      }
+      let at = ms;
+      try {
+        at = Math.max(at, fs.statSync(path.join(dir, `agent-${agentId}.jsonl`)).mtimeMs);
+      } catch {}
+      const running = !c.data.finished && now - at < SUB_STALE;
+      if (!running && now - at > SUB_DONE_SHOW) continue;
+      out.push({ agentId, description: c.data.description || c.data.agentType || 'subagente', type: c.data.agentType || '', model: c.data.model || '', running, at });
+    } catch {}
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+function subTranscriptFile(transcript, agentId) {
+  if (!transcript || !/^[a-z0-9]+$/i.test(agentId)) return null;
+  const f = path.join(transcript.replace(/\.jsonl$/, ''), 'subagents', `agent-${agentId}.jsonl`);
+  return fs.existsSync(f) ? f : null;
+}
+function readTranscript(file, { sidechain = false } = {}) {
+  if (!file) return [];
+  let text = '';
+  try {
+    const size = fs.statSync(file).size;
+    const len = Math.min(LOG_TAIL, size);
+    const fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, size - len);
+    fs.closeSync(fd);
+    text = buf.toString('utf8');
+    if (len < size) text = text.slice(text.indexOf('\n') + 1); // primera línea cortada
+  } catch {
+    return [];
+  }
+  const out = [];
+  for (const line of text.split('\n')) {
+    if (!line) continue;
+    let d;
+    try {
+      d = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if ((d.isSidechain && !sidechain) || d.isMeta || !d.message) continue;
+    const c = d.message.content;
+    if (d.type === 'user') {
+      const t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((x) => x.type === 'text').map((x) => x.text).join('\n') : '';
+      // los comandos y avisos internos vienen envueltos en <etiquetas>
+      if (t.trim() && !/^\s*<(command|local-command|system-reminder|bash-|user-memory)/.test(t)) out.push({ role: 'user', text: clip(t.trim(), 4000), at: d.timestamp });
+    } else if (d.type === 'assistant' && Array.isArray(c)) {
+      for (const x of c) {
+        if (x.type === 'text' && x.text.trim()) out.push({ role: 'assistant', text: clip(x.text.trim(), 6000), at: d.timestamp });
+        else if (x.type === 'tool_use') out.push({ role: 'tool', text: toolSummary(x.name, x.input), at: d.timestamp });
+      }
+    }
+  }
+  return out.slice(-150);
+}
+
 module.exports = function startTaller(send) {
   const presence = new Map(); // sessionId → { name, cwd, status, pid, updatedAt }
   const activity = new Map(); // sessionId → { event, tool, detail, at, waiting, helpers }
@@ -90,6 +180,7 @@ module.exports = function startTaller(send) {
         presence.set(d.sessionId, {
           name: d.name || path.basename(d.cwd || '') || 'claude',
           title: taskTitle(d.sessionId, d.cwd),
+          subagents: subagentsOf(titles.get(d.sessionId)?.file),
           cwd: d.cwd || '',
           status: d.status || 'idle',
           pid: d.pid,
@@ -203,6 +294,10 @@ module.exports = function startTaller(send) {
 
   return {
     state,
+    transcript: (id, agentId) => {
+      const file = transcriptFor(id, presence.get(id)?.cwd);
+      return agentId ? readTranscript(subTranscriptFile(file, agentId), { sidechain: true }) : readTranscript(file);
+    },
     stop() {
       clearInterval(timer);
       server.close();
