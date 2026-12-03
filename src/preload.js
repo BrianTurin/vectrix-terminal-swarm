@@ -11,6 +11,8 @@ contextBridge.exposeInMainWorld('vx', {
   reorder: (ids) => ipcRenderer.invoke('sessions:reorder', ids),
   write: (id, data) => ipcRenderer.send('pty:write', id, data),
   resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
+  updateLatest: () => ipcRenderer.invoke('update:latest'),
+  updateApply: () => ipcRenderer.invoke('update:apply'),
   tallerState: () => ipcRenderer.invoke('taller:get'),
   getActive: () => ipcRenderer.invoke('ui:get-active'),
   setActive: (id) => ipcRenderer.send('ui:set-active', id),
@@ -25,7 +27,7 @@ contextBridge.exposeInMainWorld('vx', {
   },
   home: ipcRenderer.sendSync('home'),
   on: (channel, fn) => {
-    const allowed = ['pty:data', 'pty:exit', 'session:focus', 'win:state', 'taller:state', 'taller:ship'];
+    const allowed = ['pty:data', 'pty:exit', 'session:focus', 'win:state', 'taller:state', 'taller:ship', 'taller:ship-done', 'update:available', 'update:progress'];
     if (!allowed.includes(channel)) return;
     ipcRenderer.on(channel, (_e, ...args) => fn(...args));
   },

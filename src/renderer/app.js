@@ -595,3 +595,32 @@ document.querySelector('.titlebar').addEventListener('dblclick', (e) => {
   if (activeId) select(activeId);
   $('sb-clock').textContent = new Date().toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
 })();
+
+// ---------- versión nueva ----------
+(() => {
+  const box = $('sb-update');
+  const text = $('sb-update-text');
+  const btn = $('sb-update-btn');
+  const show = (u) => {
+    if (!u?.count) return;
+    text.textContent = `Versión nueva · ${u.count} cambio${u.count > 1 ? 's' : ''}`;
+    box.title = u.commits.join('\n');
+    box.hidden = false;
+  };
+  vx.on('update:available', show);
+  vx.on('update:progress', (msg) => {
+    text.textContent = msg;
+    btn.hidden = true;
+  });
+  vx.updateLatest().then(show);
+  btn.onclick = async () => {
+    btn.disabled = true;
+    text.textContent = 'Actualizando…';
+    const r = await vx.updateApply();
+    if (!r?.ok) {
+      text.textContent = r?.error || 'No se pudo actualizar';
+      btn.disabled = false;
+      btn.textContent = 'Reintentar';
+    }
+  };
+})();

@@ -4,6 +4,18 @@
 # Nunca bloquea: con la consola cerrada falla en silencio y siempre sale con 0.
 import json, os, re, sys, urllib.request
 
+# tipo de despliegue según el comando: prod (tag prod-*/release), test (MR o merge a main/develop),
+# push (push común) o '' si no es despliegue
+def ship_kind(cmd):
+    c = cmd.lower()
+    if re.search(r'\bprod-\d|release|--prod\b|deploy.*\bprod', c):
+        return 'prod'
+    if re.search(r'\bvx\s+mr\b|glab\s+mr\s+(create|merge)|gh\s+pr\s+(create|merge)|\bmerge\b.*\b(main|develop)\b|pipeline|deploy|testing', c):
+        return 'test'
+    if re.search(r'\bgit\s+push\b', c):
+        return 'push'
+    return ''
+
 def main():
     try:
         h = json.loads(sys.stdin.read() or '{}')
@@ -13,14 +25,14 @@ def main():
     tool = h.get('tool_name', '') or ''
     ti = h.get('tool_input') or {}
     detail = ''
-    ship = False
+    ship = ''
     if ev == 'PreToolUse':
         if 'file_path' in ti or 'notebook_path' in ti:
             detail = os.path.basename(str(ti.get('file_path') or ti.get('notebook_path') or ''))
         elif tool == 'Bash':
             cmd = str(ti.get('command', ''))
             detail = str(ti.get('description') or cmd.split('\n')[0])
-            ship = bool(re.search(r'\bgit\s+push\b|\bvx\s+mr\b|\bprod-\d', cmd))
+            ship = ship_kind(cmd)
         elif tool in ('Grep', 'Glob'):
             detail = str(ti.get('pattern', ''))
         elif tool == 'WebFetch':

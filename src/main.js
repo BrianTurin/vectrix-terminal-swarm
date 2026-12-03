@@ -17,6 +17,7 @@ const BUFFER_MAX = 2_000_000; // replay si el renderer se recarga
 const sessions = new Map();
 let win;
 let taller = null;
+let updater = null;
 
 // ---------- persistencia ----------
 // sessions.json: { sessions: [...], active }. Cada sesión recuerda si estaba abierta (open)
@@ -219,6 +220,9 @@ ipcMain.handle('sessions:reorder', (_e, ids) => {
   saveStore();
 });
 
+ipcMain.handle('update:check', () => updater?.check() ?? null);
+ipcMain.handle('update:latest', () => updater?.latest() ?? null);
+ipcMain.handle('update:apply', () => updater?.apply() ?? { ok: false, error: 'no disponible' });
 ipcMain.handle('taller:get', () => taller?.state() || []);
 ipcMain.handle('ui:get-active', () => activeId);
 ipcMain.on('ui:set-active', (_e, id) => {
@@ -359,6 +363,8 @@ app.whenReady().then(() => {
   createWindow();
   // Taller: presencia y actividad de todas las sesiones de Claude de la PC
   taller = require('./taller')(send);
+  // aviso de versión nueva (instalaciones por git clone)
+  updater = require('./updater')(send);
 });
 
 app.on('before-quit', () => {

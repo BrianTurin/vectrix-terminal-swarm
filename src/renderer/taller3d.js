@@ -182,7 +182,8 @@ for (const z of [-3.6, 3.6]) {
 
 // faroles
 const lamps = [];
-for (const x of [-21, -7, 7, 21]) {
+// entre edificios, para no tapar los puestos de trabajo
+for (const x of [-28, -14, 0, 14, 28]) {
   for (const z of [-3.9, 3.9]) {
     const pole = cyl(0.06, 0.08, 4.2, M.wallDark, x, 2.1, z, scene);
     pole.castShadow = true;
@@ -278,10 +279,10 @@ function makeCar(color, { glassy = true } = {}) {
 const BW = 12; // ancho (x)
 const BD = 8; // profundidad (z)
 const BUILDINGS = [
-  { key: 'taller', name: 'TALLER', sub: 'backend · infra', cx: -7, row: 'n' },
+  { key: 'taller', name: 'TALLER', sub: 'bugs · backend · infra', cx: -7, row: 'n' },
   { key: 'concesionario', name: 'CONCESIONARIO', sub: 'fronts · partscope · consola', cx: 7, row: 'n' },
-  { key: 'distribuidor', name: 'DISTRIBUIDOR', sub: 'repuestos · rpa', cx: -7, row: 's' },
-  { key: 'terminal', name: 'TERMINAL AUTOMOTRIZ', sub: 'fitment · catálogos', cx: 7, row: 's' },
+  { key: 'distribuidor', name: 'DISTRIBUIDOR', sub: 'productos · cotizaciones · pedidos', cx: -7, row: 's' },
+  { key: 'terminal', name: 'TERMINAL AUTOMOTRIZ', sub: 'fitment · catálogos · vehículos', cx: 7, row: 's' },
 ];
 // estaciones en x local; z = distancia desde la pared del fondo
 const STATIONS = {
@@ -291,6 +292,9 @@ const STATIONS = {
   pc: { x: 2.9, d: 1.6 },
   bench: { x: 4.8, d: 1.3 },
 };
+// distancia desde el fondo del puesto de trabajo, fuera de lo que se mueve en cada edificio
+const WORK_D = { taller: 4.6, concesionario: 5.9, distribuidor: 5.5, terminal: 5.3 };
+const AISLE_D = 7.0; // pasillo de adelante para moverse adentro sin atravesar los autos
 const STATION_LABEL = { shelf: 'buscando repuestos', phone: 'al teléfono', work: 'trabajando', pc: 'en el scanner', bench: 'tomando mate' };
 
 const animated = []; // funciones (t, dt) de decorado animado
@@ -485,7 +489,7 @@ function showroom(p, x, z) {
   c2.scale.setScalar(0.0001); // reservado; se muestra solo si entra
 }
 
-function warehouse(p, x, z) {
+function warehouse(p, x, z, dir) {
   const g = new THREE.Group();
   g.position.set(x, 0, z);
   p.add(g);
@@ -493,7 +497,7 @@ function warehouse(p, x, z) {
   const pallets = [];
   for (let k = 0; k < 3; k++) {
     const pg = new THREE.Group();
-    pg.position.set(-1.6 + k * 1.6, 0, -0.4);
+    pg.position.set(-1.6 + k * 1.6, 0, dir * 0.4);
     g.add(pg);
     box(1.2, 0.14, 1.0, M.wood, 0, 0.07, 0, pg);
     for (let i = 0; i < 4; i++) box(0.5, 0.4, 0.42, M.cardboard[(k + i) % 3], -0.28 + (i % 2) * 0.56, 0.35 + Math.floor(i / 2) * 0.41, 0, pg);
@@ -516,7 +520,7 @@ function warehouse(p, x, z) {
   const cargo = box(0.6, 0.45, 0.5, M.cardboard[0], 1.1, 0.5, 0, fl);
   animated.push((t) => {
     const u = (Math.sin(t * 0.35) + 1) / 2;
-    fl.position.set(lerp(-2.4, 2.6, u), 0, 1.7);
+    fl.position.set(lerp(-2.4, 2.6, u), 0, -dir * 1.7);
     fl.rotation.y = Math.cos(t * 0.35) > 0 ? 0 : Math.PI;
     cargo.position.y = 0.5 + Math.max(0, Math.sin(t * 0.7)) * 0.5;
   });
@@ -668,7 +672,7 @@ for (const b of BUILDINGS) {
   const wz = zAt(2.6);
   if (b.key === 'taller') liftWithCar(g, b.cx + STATIONS.work.x, wz, 0x2f6fd6);
   else if (b.key === 'concesionario') showroom(g, b.cx + STATIONS.work.x, wz);
-  else if (b.key === 'distribuidor') warehouse(g, b.cx + STATIONS.work.x, wz);
+  else if (b.key === 'distribuidor') warehouse(g, b.cx + STATIONS.work.x, wz, dir);
   else assemblyLine(g, b.cx + STATIONS.work.x, wz);
 }
 
@@ -823,11 +827,14 @@ function makeVex(hue) {
   mate.position.set(0, -0.08, 0.04);
   armR.hand.add(mate);
   const phone = rbox(0.05, 0.12, 0.015, 0.01, M.joint, 0, -0.06, 0.04, armR.hand);
+  const crate = box(0.42, 0.34, 0.36, M.cardboard[0], 0, 0.28, 0.42, torso);
+  box(0.43, 0.05, 0.37, new THREE.MeshStandardMaterial({ color: 0xd9c9a0, roughness: 0.8 }), 0, 0.1, 0, crate); // cinta
+  crate.visible = false;
 
   r.traverse((o) => {
     if (o.isMesh) o.castShadow = true;
   });
-  return { root: r, hips, torso, head, armL, armR, legL, legR, coreMat, eyeMat, ledMat, wrench, mate, phone };
+  return { root: r, hips, torso, head, armL, armR, legL, legR, coreMat, eyeMat, ledMat, wrench, mate, phone, crate };
 }
 
 // pose objetivo: ángulos en radianes. x>0 en caderas/hombros = hacia atrás.
@@ -884,7 +891,17 @@ function poseFor(v, st, t, a) {
     p.shLz = -0.15;
     p.shRz = 0.15;
     p.headX = 0.12;
-  } else if (st === 'phone') {
+  }
+  if (v.carrying) {
+    p.shLx = -1.2;
+    p.shRx = -1.2;
+    p.elL = -0.7;
+    p.elR = -0.7;
+    p.shLz = -0.12;
+    p.shRz = 0.12;
+    p.torsoX = -0.05;
+  }
+  if (st === 'phone') {
     p.shRx = -0.5;
     p.shRz = 0.35;
     p.elR = -2.5;
@@ -963,12 +980,25 @@ const SIDEWALK = { n: -3.6, s: 3.6 };
 const SPAWN_X = -26;
 const EXIT_X = 36;
 
-function buildingFor(cwd) {
-  const p = (cwd || '').toLowerCase();
-  if (/fitment-engine|catalog|epc/.test(p)) return 'terminal';
-  if (/backend-automation|rpa-core|bidflow|orion/.test(p)) return 'distribuidor';
-  if (/frontend|partscope|garage|mcp|vectrix-console|storefront/.test(p)) return 'concesionario';
-  return 'taller';
+// edificio según el tema de la tarea (título de la conversación) y, si no alcanza, la carpeta.
+// Sin pistas: reparto estable por id para que no caigan todos en el mismo lugar.
+const BUILDING_RULES = [
+  ['taller', /\b(error|bug|fix|falla|arregl|crash|rompe|deploy|infra|docker|migraci|base de datos|db\b|backend|api\b|log|monitor)/],
+  ['terminal', /(fitment|cat[aá]log|epc\b|\bvin\b|veh[ií]cul|l[aá]mina|oem\b|modelo|versi[oó]n de auto|motor)/],
+  ['distribuidor', /(repuest|producto|stock|precio|cotiz|pedido|orden|venta|meli|mercado ?libre|env[ií]o|\boca\b|factur|proveedor|rpa|bidflow|importa)/],
+  ['concesionario', /(front|partscope|garage|pantalla|dise[ñn]o|\bui\b|ux\b|usuario|login|consola|terminal|landing|web|vista|branding|intro)/],
+];
+function buildingFor(a) {
+  const title = (a.title || '').toLowerCase();
+  const cwd = (a.cwd || '').toLowerCase();
+  for (const text of [title, cwd]) {
+    if (!text) continue;
+    for (const [key, re] of BUILDING_RULES) if (re.test(text)) return key;
+  }
+  if (/fitment-engine/.test(cwd)) return 'terminal';
+  if (/backend-automation|rpa-core|bidflow|orion/.test(cwd)) return 'distribuidor';
+  if (/frontend|partscope|garage|mcp|vectrix-console|storefront/.test(cwd)) return 'concesionario';
+  return BUILDINGS[hash(a.id || cwd) % BUILDINGS.length].key;
 }
 function stationFor(a, now) {
   const act = a.activity;
@@ -996,9 +1026,11 @@ function makeLabel(v) {
   return { el, name: el.querySelector('.vx-name span'), dot: el.querySelector('.vx-name i'), bubble: el.querySelector('.vx-bubble') };
 }
 
-function update(list) {
+// instant: al abrir la vista, los que ya estaban aparecen en su puesto; los nuevos llegan caminando
+function update(list, instant = false) {
   const now = Date.now();
   const ids = new Set(list.map((a) => a.id));
+  const fresh = [];
   for (const a of list) {
     let v = agents.get(a.id);
     if (!v) {
@@ -1018,11 +1050,12 @@ function update(list) {
         bubbleUntil: 0,
         drones: [],
       };
-      const b = buildingByKey[buildingFor(a.cwd)];
+      const b = buildingByKey[buildingFor(a)];
       v.root.position.set(SPAWN_X - Math.random() * 4, 0.06, SIDEWALK[b.row]);
       scene.add(v.root);
       v.label = makeLabel(v);
       agents.set(a.id, v);
+      fresh.push(v);
     }
     v.leaving = false;
     v.data = a;
@@ -1033,6 +1066,13 @@ function update(list) {
   }
   for (const [id, v] of agents) if (!ids.has(id) && !v.leaving) v.leaving = true;
   assign();
+  if (instant) {
+    for (const v of fresh) {
+      v.root.position.set(v.tx, 0.06, v.tz);
+      v.route = [];
+      v.heading = v.faceAt > 0 ? 0 : Math.PI;
+    }
+  }
 }
 
 // ruta: si cambia de edificio sale a la vereda, camina por la vereda (cruza la calle si hace falta) y entra
@@ -1041,6 +1081,11 @@ function routeTo(v, b, tx, tz) {
   const route = [];
   const cur = v.building ? buildingByKey[v.building] : null;
   const inside = cur && Math.abs(p.z) > 4.2;
+  if (inside && cur === b) {
+    const aisle = b.back - b.dir * AISLE_D;
+    v.route = [[p.x, aisle], [tx, aisle], [tx, tz]];
+    return;
+  }
   if (inside && cur !== b) route.push([p.x, SIDEWALK[cur.row]]);
   const onWalk = !inside || cur !== b;
   if (onWalk) {
@@ -1069,7 +1114,22 @@ function assign() {
       continue;
     }
     v.exiting = false;
-    const b = buildingByKey[buildingFor(v.data.cwd)];
+    const b = buildingByKey[buildingFor(v.data)];
+    const sh = ships.get(v.id);
+    if (sh && sh.state !== 'leave') {
+      if (v.station !== 'load') {
+        v.station = 'load';
+        v.building = b.key;
+        v.loadLeg = 'pickup';
+        v.carrying = false;
+        routeTo(v, b, b.cx + STATIONS.shelf.x + 0.6, b.back - b.dir * 1.7);
+      }
+      continue;
+    }
+    if (v.station === 'load') {
+      v.station = null; // terminó la carga: vuelve a su puesto
+      v.carrying = false;
+    }
     const st = stationFor(v.data, now);
     const key = b.key + st;
     const k = slots.get(key) || 0;
@@ -1077,7 +1137,7 @@ function assign() {
     const S = STATIONS[st];
     const spread = st === 'work' ? 1.1 : 0.75;
     const tx = b.cx + S.x + (k % 2 ? 1 : -1) * Math.ceil(k / 2) * spread;
-    const tz = b.back - b.dir * (S.d + (st === 'work' ? 0 : Math.floor(k / 3) * 0.6));
+    const tz = b.back - b.dir * (st === 'work' ? WORK_D[b.key] : S.d + Math.floor(k / 3) * 0.6);
     if (v.station !== st || v.building !== b.key || v.tx !== tx || v.tz !== tz) {
       routeTo(v, b, tx, tz);
       v.station = st;
@@ -1117,6 +1177,23 @@ function tickAgent(v, t, dt, now) {
     }
   }
   if (v.exiting && !v.route.length) return false;
+  if (v.station === 'load' && !v.route.length && !v.exiting) {
+    const sh = ships.get(v.id);
+    if (sh) {
+      if (v.loadLeg === 'pickup') {
+        v.carrying = true;
+        v.loadLeg = 'drop';
+        loadLeg(v, sh);
+      } else if (sh.state === 'park') {
+        sh.boxes++;
+        v.carrying = false;
+        v.loadLeg = 'pickup';
+        loadLeg(v, sh);
+      } else {
+        v.faceAt = buildingByKey[v.building].dir; // espera el camión mirando a la calle
+      }
+    }
+  }
   if (!v.moving && !v.exiting) {
     const want = v.faceAt > 0 ? 0 : Math.PI;
     let diff = want - v.heading;
@@ -1133,6 +1210,7 @@ function tickAgent(v, t, dt, now) {
   v.rig.wrench.visible = st === 'work';
   v.rig.mate.visible = st === 'bench';
   v.rig.phone.visible = st === 'phone';
+  v.rig.crate.visible = !!v.carrying;
 
   // luces de estado
   const waiting = !!a.activity?.waiting;
@@ -1166,13 +1244,16 @@ function tickAgent(v, t, dt, now) {
 
   // etiqueta
   const L = v.label;
-  L.name.textContent = a.name || 'claude';
+  const label = a.title || a.name || 'claude';
+  if (L.name.textContent !== label) L.name.textContent = label;
   L.dot.className = waiting ? 'wait' : busy ? 'busy' : '';
   L.el.classList.toggle('hover', hover === v);
   L.el.style.opacity = v.exiting ? '0.5' : '1';
   let text = '';
   let cls = '';
-  if (waiting) {
+  if (v.station === 'load' && ships.get(v.id)) {
+    text = `cargando pedidos · ${(SHIP_KIND[ships.get(v.id).kind] || SHIP_KIND.push).label}`;
+  } else if (waiting) {
     text = '? permiso';
     cls = 'warn';
   } else if (sleeping) {
@@ -1197,51 +1278,183 @@ function removeAgent(v) {
 }
 
 // ======================================================================================
-// camión de despacho (git push / MR / release)
+// despacho: cuando una sesión sube a testing/prod llega un camión, el agente carga los pedidos
+// y el camión se va cuando la sesión termina (hook Stop)
 // ======================================================================================
-const trucks = [];
-function makeTruck(label) {
+const SHIP_KIND = {
+  prod: { label: 'PROD', color: 0xe0483e, css: '#e0483e' },
+  test: { label: 'TESTING', color: 0xf0b323, css: '#f0b323' },
+  push: { label: 'PUSH', color: 0x2f6fd6, css: '#2f6fd6' },
+};
+const ships = new Map(); // sessionId → despacho
+const LANE = { n: -1.5, s: 1.5 };
+const CURB = { n: -3.15, s: 3.15 };
+const BOX = 0.5;
+const MAX_BOXES = 7 * 3 * 2;
+const cargoMat = M.cardboard;
+
+function makeTruck(kind) {
+  const K = SHIP_KIND[kind] || SHIP_KIND.push;
   const g = new THREE.Group();
-  const side = canvasTex(1024, 256, (c, w, h) => {
+  const side = canvasTex(1024, 192, (c, w, h) => {
     c.fillStyle = '#f2f5fa';
     c.fillRect(0, 0, w, h);
     c.fillStyle = '#2f6fd6';
-    c.fillRect(0, h - 40, w, 16);
+    c.fillRect(0, h - 26, w, 12);
     c.strokeStyle = '#2f6fd6';
-    c.lineWidth = 22;
+    c.lineWidth = 18;
     c.lineJoin = 'round';
     c.beginPath();
-    c.moveTo(70, 70);
-    c.lineTo(130, 170);
-    c.lineTo(190, 70);
+    c.moveTo(40, 40);
+    c.lineTo(90, 130);
+    c.lineTo(140, 40);
     c.stroke();
     c.fillStyle = '#0d1a33';
-    c.font = '800 110px Roboto, sans-serif';
+    c.font = '800 86px Roboto, sans-serif';
     c.textBaseline = 'middle';
-    c.fillText('VECTRIX', 230, 118);
-    if (label) {
-      c.fillStyle = '#4a5a74';
-      c.font = '500 30px "JetBrains Mono Variable", monospace';
-      c.fillText(label.slice(0, 44), 236, 200);
-    }
+    c.fillText('VECTRIX', 170, 84);
+    c.fillStyle = K.css;
+    c.beginPath();
+    c.roundRect(w - 300, 40, 260, 90, 14);
+    c.fill();
+    c.fillStyle = '#ffffff';
+    c.font = '800 56px Roboto, sans-serif';
+    c.textAlign = 'center';
+    c.fillText(K.label, w - 170, 86);
   });
-  const trailerMat = [M.whiteDim, M.whiteDim, M.whiteDim, M.whiteDim, new THREE.MeshStandardMaterial({ map: side, roughness: 0.5 }), new THREE.MeshStandardMaterial({ map: side, roughness: 0.5 })];
-  const tr = new THREE.Mesh(new THREE.BoxGeometry(1.9, 2.0, 6), trailerMat);
-  tr.rotation.y = Math.PI / 2;
-  tr.position.set(-0.8, 1.55, 0);
-  tr.castShadow = true;
-  g.add(tr);
-  rbox(1.6, 1.7, 2.0, 0.15, M.blue, 3.0, 1.35, 0, g);
-  box(0.05, 0.7, 1.7, M.glass, 3.8, 1.75, 0, g);
-  box(0.04, 0.12, 1.4, glow(0xeaf4ff, 4), 3.82, 0.75, 0, g);
-  box(5.6, 0.3, 1.6, M.wallDark, 0.4, 0.45, 0, g);
-  for (const x of [-3.0, -2.0, 2.9]) {
-    for (const z of [-0.85, 0.85]) {
+  const sideMat = new THREE.MeshStandardMaterial({ map: side, roughness: 0.45 });
+  // chasis, cabina y caja abierta (se ven los pedidos)
+  box(6.6, 0.3, 1.7, M.wallDark, 0, 0.55, 0, g);
+  rbox(1.7, 1.8, 2.1, 0.18, M.blue, 2.55, 1.45, 0, g);
+  box(0.05, 0.75, 1.8, M.glass, 3.41, 1.85, 0, g);
+  for (const z of [-1.06, 1.06]) box(1.0, 0.6, 0.03, M.glass, 2.75, 1.9, z, g);
+  box(0.04, 0.12, 1.5, glow(0xeaf4ff, 4), 3.42, 0.85, 0, g);
+  box(0.6, 0.08, 1.8, glow(K.color, 3), 2.45, 2.4, 0, g); // baliza con el color del entorno
+  box(4.5, 0.08, 2.1, M.steel, -0.65, 0.76, 0, g);
+  for (const z of [-1.04, 1.04]) {
+    const panel = new THREE.Mesh(new THREE.PlaneGeometry(4.5, 0.84), sideMat);
+    panel.position.set(-0.65, 1.22, z + (z > 0 ? 0.02 : -0.02));
+    if (z < 0) panel.rotation.y = Math.PI;
+    g.add(panel);
+    box(4.5, 0.84, 0.04, M.whiteDim, -0.65, 1.22, z, g);
+  }
+  box(0.04, 0.84, 2.1, M.whiteDim, -2.9, 1.22, 0, g);
+  const wheels = [];
+  for (const x of [-2.4, -1.4, 2.5]) {
+    for (const z of [-0.9, 0.9]) {
       const w = cyl(0.42, 0.42, 0.3, M.rubber, x, 0.42, z, g, 20);
       w.rotation.x = Math.PI / 2;
+      wheels.push(w);
     }
   }
-  return g;
+  const cargo = new THREE.Group();
+  cargo.position.set(-0.65, 0.8, 0);
+  g.add(cargo);
+  return { g, cargo, wheels };
+}
+
+function setBoxes(sh, n) {
+  n = Math.min(MAX_BOXES, n);
+  while (sh.cargo.children.length < n) {
+    const i = sh.cargo.children.length;
+    const layer = Math.floor(i / 21);
+    const k = i % 21;
+    const bx = box(BOX * 0.95, BOX * 0.85, BOX * 0.95, cargoMat[i % 3], -1.8 + (k % 7) * 0.6, 0.22 + layer * 0.44, -0.6 + Math.floor(k / 7) * 0.6, sh.cargo);
+    bx.scale.setScalar(0.01);
+    bx.userData.pop = 0;
+  }
+}
+
+function shipFor(id, kind, detail) {
+  const a = agents.get(id)?.data || null;
+  const bKey = a ? buildingFor(a) : BUILDINGS[hash(id) % BUILDINGS.length].key;
+  const b = buildingByKey[bKey];
+  let sh = ships.get(id);
+  if (sh && sh.state !== 'leave') {
+    // un despacho más fuerte (prod) reemplaza la etiqueta
+    if (kind === 'prod' && sh.kind !== 'prod') sh.kind = 'prod';
+    sh.detail = detail || sh.detail;
+    sh.done = false;
+    return sh;
+  }
+  const t = makeTruck(kind);
+  const taken = [...ships.values()].filter((o) => o.row === b.row && o.state !== 'leave').map((o) => o.parkX);
+  const parkX = [b.cx - 0.4, b.cx - 7.6, b.cx + 6.8, b.cx - 14.8].find((x) => taken.every((o) => Math.abs(o - x) > 7)) ?? b.cx - 0.4;
+  sh = { id, kind, detail, b, row: b.row, ...t, x: -48, parkX, state: 'arrive', boxes: 0, since: performance.now(), done: false, auto: 0 };
+  t.g.position.set(sh.x, 0, LANE[b.row]);
+  scene.add(t.g);
+  // etiqueta sobre el camión
+  const el = document.createElement('div');
+  el.className = `vx-truck vx-truck-${kind}`;
+  el.textContent = `${(SHIP_KIND[kind] || SHIP_KIND.push).label}${detail ? ' · ' + detail.slice(0, 40) : ''}`;
+  const lab = new CSS2DObject(el);
+  lab.position.set(0, 3.0, 0);
+  t.g.add(lab);
+  sh.labelEl = el;
+  ships.set(id, sh);
+  assign();
+  return sh;
+}
+
+function updateShips(t, dt) {
+  for (const [id, sh] of ships) {
+    const p = sh.g.position;
+    let speed = 0;
+    if (sh.state === 'arrive') {
+      speed = Math.min(13, Math.max(0.8, (sh.parkX - p.x) * 1.3));
+      p.x = Math.min(sh.parkX, p.x + speed * dt);
+      if (sh.parkX - p.x < 0.02) {
+        sh.state = 'park';
+        sh.parkedAt = performance.now();
+        assign();
+      }
+    } else if (sh.state === 'park') {
+      const loader = agents.get(id);
+      // sin agente a la vista (sesión fuera de la manzana) los pedidos suben solos
+      if (!loader || loader.leaving) {
+        sh.auto += dt;
+        if (sh.auto > 0.9) {
+          sh.auto = 0;
+          sh.boxes++;
+        }
+      }
+      const enough = sh.boxes >= 3 || performance.now() - sh.parkedAt > 8000;
+      if ((sh.done && enough) || performance.now() - sh.since > 20 * 60000) {
+        sh.state = 'leave';
+        sh.leaveV = 0;
+        assign();
+      }
+    } else {
+      sh.leaveV = Math.min(16, (sh.leaveV || 0) + dt * 5);
+      speed = sh.leaveV;
+      p.x += speed * dt;
+      if (p.x > 70) {
+        scene.remove(sh.g);
+        sh.labelEl.remove();
+        ships.delete(id);
+      }
+    }
+    for (const w of sh.wheels) w.rotation.y -= (speed * dt) / 0.42;
+    setBoxes(sh, sh.boxes);
+    for (const c of sh.cargo.children) {
+      if (c.userData.pop < 1) {
+        c.userData.pop = Math.min(1, c.userData.pop + dt * 5);
+        c.scale.setScalar(0.4 + 0.6 * c.userData.pop);
+      }
+    }
+  }
+}
+
+// ruta del agente que carga: estantería ↔ cordón de la vereda junto al camión
+function loadLeg(v, sh) {
+  const b = buildingByKey[v.building];
+  const pickX = b.cx + STATIONS.shelf.x + 0.6;
+  const pickZ = b.back - b.dir * 1.7;
+  const frontZ = b.front + b.dir * 0.5;
+  const dropX = sh.g.position.x - 0.6 + ((v.seed * 7) % 1.4) - 0.7;
+  const dropZ = CURB[b.row];
+  v.route = v.loadLeg === 'pickup' ? [[v.root.position.x, frontZ], [pickX, frontZ], [pickX, pickZ]] : [[pickX, frontZ], [dropX, frontZ], [dropX, dropZ]];
+  if (v.loadLeg === 'pickup' && Math.abs(v.root.position.z) > Math.abs(b.front)) v.route.shift();
 }
 
 // ======================================================================================
@@ -1324,17 +1537,7 @@ function frame(ms) {
   for (const f of animated) f(t, dt);
   for (const s of screens) s.offset.y = (s.offset.y - dt * 0.03) % 1;
   for (const v of [...agents.values()]) if (!tickAgent(v, t, dt, now)) removeAgent(v);
-  for (let i = trucks.length - 1; i >= 0; i--) {
-    const tr = trucks[i];
-    tr.position.x += dt * 9;
-    tr.children.forEach((c) => {
-      if (c.geometry?.type === 'CylinderGeometry') c.rotation.y += dt * 20;
-    });
-    if (tr.position.x > 60) {
-      scene.remove(tr);
-      trucks.splice(i, 1);
-    }
-  }
+  updateShips(t, dt);
   updateSparks(dt);
   composer.render();
   labels.render(scene, camera);
@@ -1347,7 +1550,7 @@ counter.className = 'taller-counter';
 root.appendChild(counter);
 const hint = document.createElement('div');
 hint.className = 'taller-hint';
-hint.textContent = 'arrastrá para girar · rueda para acercar · doble click en un edificio para entrar · Esc vuelve';
+hint.textContent = 'click en un agente abre su terminal · arrastrá para girar · rueda para acercar · doble click en un edificio para entrar · Esc vuelve';
 root.appendChild(hint);
 let lastCounter = '';
 function updateCounter() {
@@ -1364,7 +1567,7 @@ function show(on) {
   if (on) {
     resize();
     lighting();
-    vx.tallerState().then(update);
+    vx.tallerState().then((list) => update(list, true));
     if (!raf) raf = requestAnimationFrame(frame);
   } else {
     hideTip();
@@ -1380,12 +1583,14 @@ function showTip(v) {
   const act = a.activity?.tool ? `${a.activity.tool}${a.activity.detail ? ' · ' + a.activity.detail : ''}` : '—';
   tip.innerHTML = '';
   for (const [tag, text] of [
-    ['b', a.name],
+    ['b', a.title || a.name],
+    ['span', a.title ? `sesión ${a.name}` : ''],
     ['span', shortPath(a.cwd)],
     ['span', `${a.status === 'busy' ? 'trabajando' : 'libre'} · ${STATION_LABEL[v.station] || ''}`],
     ['span', `última: ${act}`],
     ['em', cs ? 'click para abrir su terminal' : 'sesión de fuera de la consola'],
   ]) {
+    if (!text) continue;
     const el = document.createElement(tag);
     el.textContent = text;
     tip.appendChild(el);
@@ -1454,12 +1659,18 @@ window.addEventListener('keydown', (e) => {
 });
 
 vx.on('taller:state', (list) => visible && update(list));
-vx.on('taller:ship', ({ detail }) => {
-  if (!visible || trucks.length >= 2) return;
-  const tr = makeTruck(detail || '');
-  tr.position.set(-50, 0, -1.5);
-  scene.add(tr);
-  trucks.push(tr);
+vx.on('taller:ship', ({ id, kind, detail }) => shipFor(id, kind || 'push', detail || ''));
+vx.on('taller:ship-done', ({ id }) => {
+  const sh = ships.get(id);
+  if (!sh) return;
+  sh.done = true;
+  // con la vista oculta no tiene sentido que llegue para irse: se descarta
+  if (!visible) {
+    scene.remove(sh.g);
+    sh.labelEl.remove();
+    ships.delete(id);
+    assign();
+  }
 });
 new ResizeObserver(() => visible && resize()).observe(root);
 
@@ -1472,6 +1683,9 @@ function setView(v) {
 }
 window.setView = setView;
 window.vxTaller = {
+  ship: (id, kind = 'test', detail = '') => shipFor(id, kind, detail),
+  shipDone: (id) => ships.get(id) && (ships.get(id).done = true),
+  debug: () => [...agents.values()].map((v) => ({ id: v.id, x: +v.root.position.x.toFixed(2), z: +v.root.position.z.toFixed(2), route: v.route, st: v.station, b: v.building, leaving: v.leaving, exiting: v.exiting })),
   setHour: (h) => {
     hourOverride = h;
     lighting();

@@ -8,6 +8,58 @@ const http = require('http');
 
 const PORT = Number(process.env.VX_TALLER_PORT || 47821);
 const SESSIONS_DIR = path.join(os.homedir(), '.claude', 'sessions');
+const PROJECTS_DIR = path.join(os.homedir(), '.claude', 'projects');
+const TAIL = 512 * 1024;
+
+// Título de la tarea: Claude Code va dejando en el transcript un "ai-title" (o "custom-title" si se
+// renombró a mano). Se lee solo la cola del archivo y se cachea por tamaño.
+const titles = new Map(); // sessionId → { file, size, title }
+function transcriptFor(id, cwd) {
+  const guess = path.join(PROJECTS_DIR, String(cwd || '').replace(/[^a-zA-Z0-9]/g, '-'), `${id}.jsonl`);
+  if (fs.existsSync(guess)) return guess;
+  try {
+    for (const d of fs.readdirSync(PROJECTS_DIR)) {
+      const f = path.join(PROJECTS_DIR, d, `${id}.jsonl`);
+      if (fs.existsSync(f)) return f;
+    }
+  } catch {}
+  return null;
+}
+function taskTitle(id, cwd) {
+  let c = titles.get(id);
+  if (!c || !c.file) {
+    c = { file: transcriptFor(id, cwd), size: -1, title: '' };
+    titles.set(id, c);
+  }
+  if (!c.file) return '';
+  try {
+    const size = fs.statSync(c.file).size;
+    if (size === c.size) return c.title;
+    const fd = fs.openSync(c.file, 'r');
+    const len = Math.min(TAIL, size);
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, size - len);
+    fs.closeSync(fd);
+    const lines = buf.toString('utf8').split('\n');
+    let ai = '';
+    let custom = '';
+    for (let i = lines.length - 1; i >= 0 && !(ai && custom); i--) {
+      const l = lines[i];
+      if (!custom && l.includes('"custom-title"')) {
+        try {
+          custom = JSON.parse(l).customTitle || '';
+        } catch {}
+      } else if (!ai && l.includes('"ai-title"')) {
+        try {
+          ai = JSON.parse(l).aiTitle || '';
+        } catch {}
+      }
+    }
+    c.size = size;
+    c.title = (custom || ai || c.title || '').trim().slice(0, 60);
+  } catch {}
+  return c.title;
+}
 const MAX_BODY = 16 * 1024;
 
 module.exports = function startTaller(send) {
@@ -37,6 +89,7 @@ module.exports = function startTaller(send) {
         seen.add(d.sessionId);
         presence.set(d.sessionId, {
           name: d.name || path.basename(d.cwd || '') || 'claude',
+          title: taskTitle(d.sessionId, d.cwd),
           cwd: d.cwd || '',
           status: d.status || 'idle',
           pid: d.pid,
@@ -46,6 +99,7 @@ module.exports = function startTaller(send) {
       } catch {}
     }
     for (const id of [...presence.keys()]) if (!seen.has(id)) presence.delete(id);
+    for (const id of [...titles.keys()]) if (!seen.has(id)) titles.delete(id);
     for (const id of [...activity.keys()]) if (!presence.has(id) && Date.now() - activity.get(id).at > 60000) activity.delete(id);
     push();
   }
@@ -73,7 +127,12 @@ module.exports = function startTaller(send) {
         a.detail = h.detail || '';
         a.waiting = false;
         if (a.tool === 'Agent' || a.tool === 'Task') a.helpers = Math.min(4, (prev.helpers || 0) + 1);
-        if (h.ship) send('taller:ship', { id, detail: h.detail || '' });
+        if (h.ship) {
+          // true en versiones viejas del hook = push común
+          const kind = h.ship === true ? 'push' : String(h.ship);
+          a.shipping = kind;
+          send('taller:ship', { id, kind, detail: h.detail || '' });
+        }
         break;
       case 'UserPromptSubmit':
         a.tool = 'Prompt';
@@ -89,6 +148,9 @@ module.exports = function startTaller(send) {
         a.helpers = Math.max(0, (prev.helpers || 0) - 1);
         break;
       case 'Stop':
+        // terminó el turno: si estaba despachando, el camión se va
+        if (prev.shipping) send('taller:ship-done', { id });
+        a.shipping = '';
         a.tool = 'Stop';
         a.detail = '';
         a.waiting = false;
@@ -99,6 +161,7 @@ module.exports = function startTaller(send) {
         a.detail = '';
         break;
       case 'SessionEnd':
+        if (prev.shipping) send('taller:ship-done', { id });
         a.ended = true;
         presence.delete(id);
         break;
