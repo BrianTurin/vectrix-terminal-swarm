@@ -237,15 +237,16 @@ ipcMain.on('pty:resize', (_e, id, cols, rows) => {
 ipcMain.on('home', (e) => (e.returnValue = HOME));
 
 // ---------- palabras del túnel de la intro ----------
-// Clientes/concesionarios e hitos propios van en un archivo local (no se versiona):
-//   ~/.config/vectrix-console/intro.json  →  { "clientes": [], "hitos": [], "marcas": [] }
+// Clientes/concesionarios van en un archivo local (no se versiona):
+//   ~/.config/vectrix-console/intro.json  →  { "clientes": [], "marcas": [] }
 const INTRO_CFG = process.env.VX_INTRO_WORDS || path.join(HOME, '.config', 'vectrix-console', 'intro.json');
+// marcas con escudo incluido en assets/brands (Simple Icons, CC0)
 const MARCAS = [
   'Toyota', 'Volkswagen', 'Ford', 'Chevrolet', 'Fiat', 'Renault', 'Peugeot', 'Citroën', 'Jeep', 'RAM',
-  'Nissan', 'Honda', 'Hyundai', 'Kia', 'BYD', 'Mercedes-Benz', 'BMW', 'Audi', 'Chery', 'Haval',
-  'Mitsubishi', 'Suzuki', 'DS', 'Iveco', 'Volvo', 'Subaru', 'Mazda', 'Dodge', 'Porsche', 'Land Rover',
-  'Jaguar', 'Mini', 'Alfa Romeo', 'Lexus', 'Geely', 'JAC', 'GWM', 'Tesla',
+  'Nissan', 'Honda', 'Hyundai', 'Kia', 'BMW', 'Audi', 'Mitsubishi', 'Suzuki', 'Iveco', 'Volvo',
+  'Subaru', 'Mazda', 'Porsche', 'Mini', 'Tesla', 'DS',
 ];
+const BRANDS_DIR = path.join(__dirname, '..', 'assets', 'brands');
 // logos: ~/.config/vectrix-console/logos/<nombre>.(png|svg|webp|jpg), matcheados por nombre
 // (o explícitos: { "nombre": "X", "logo": "/ruta/logo.png" })
 const LOGOS_DIR = path.join(path.dirname(INTRO_CFG), 'logos');
@@ -256,15 +257,18 @@ const slug = (x) =>
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '');
-const MIME = { '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg' };
+const MIME = { '.png': 'image/png', '.svg': 'image/svg+xml', '.webp': 'image/webp', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.avif': 'image/avif' };
 function logoIndex() {
   const idx = new Map();
-  try {
-    for (const f of fs.readdirSync(LOGOS_DIR)) {
-      const ext = path.extname(f).toLowerCase();
-      if (MIME[ext]) idx.set(slug(path.basename(f, ext)), path.join(LOGOS_DIR, f));
-    }
-  } catch {}
+  // primero los escudos incluidos; los logos propios del usuario los pisan
+  for (const dir of [BRANDS_DIR, LOGOS_DIR]) {
+    try {
+      for (const f of fs.readdirSync(dir)) {
+        const ext = path.extname(f).toLowerCase();
+        if (MIME[ext]) idx.set(slug(path.basename(f, ext)), path.join(dir, f));
+      }
+    } catch {}
+  }
   return idx;
 }
 function dataUrl(file) {
@@ -292,20 +296,8 @@ function introWords() {
         const file = x.logo ? path.resolve(path.dirname(INTRO_CFG), x.logo) : logos.get(slug(x.nombre));
         return { text: x.nombre.trim(), logo: file ? dataUrl(file) : null };
       });
-  let hitos = arr(cfg.hitos).map((h) => h.text);
-  // sin hitos propios: se toman las novedades del producto (frontend-admin) si el repo está
-  const nov = path.join(REPOS_DIR, 'vectra', 'frontend-admin', 'apps', 'web', 'src', 'entities', 'novedad', 'model', 'novedades.json');
-  if (!hitos.length) {
-    try {
-      hitos = JSON.parse(fs.readFileSync(nov, 'utf8'))
-        .filter((n) => n.tipo === 'feature')
-        .map((n) => n.titulo?.es)
-        .filter(Boolean);
-    } catch {}
-  }
   return {
     clientes: arr(cfg.clientes),
-    hitos,
     marcas: arr(cfg.marcas?.length ? cfg.marcas : MARCAS),
     firma: typeof cfg.firma === 'string' ? cfg.firma : 'ARTEKIUM',
   };
