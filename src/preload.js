@@ -1,0 +1,29 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+contextBridge.exposeInMainWorld('vx', {
+  list: () => ipcRenderer.invoke('sessions:list'),
+  buffer: (id) => ipcRenderer.invoke('sessions:buffer', id),
+  create: (opts) => ipcRenderer.invoke('sessions:create', opts),
+  resume: (id, size) => ipcRenderer.invoke('sessions:resume', id, size),
+  stop: (id) => ipcRenderer.invoke('sessions:stop', id),
+  remove: (id) => ipcRenderer.invoke('sessions:remove', id),
+  update: (id, patch) => ipcRenderer.invoke('sessions:update', id, patch),
+  reorder: (ids) => ipcRenderer.invoke('sessions:reorder', ids),
+  write: (id, data) => ipcRenderer.send('pty:write', id, data),
+  resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
+  suggested: () => ipcRenderer.invoke('folders:suggested'),
+  pickFolder: () => ipcRenderer.invoke('folders:pick'),
+  notify: (id, title, body) => ipcRenderer.send('notify', id, title, body),
+  openExternal: (url) => ipcRenderer.send('open-external', url),
+  win: {
+    minimize: () => ipcRenderer.send('win:minimize'),
+    maximize: () => ipcRenderer.send('win:maximize'),
+    close: () => ipcRenderer.send('win:close'),
+  },
+  home: ipcRenderer.sendSync('home'),
+  on: (channel, fn) => {
+    const allowed = ['pty:data', 'pty:exit', 'session:focus', 'win:state'];
+    if (!allowed.includes(channel)) return;
+    ipcRenderer.on(channel, (_e, ...args) => fn(...args));
+  },
+});

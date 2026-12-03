@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'"
+    />
+    <title>Vectrix Console</title>
+    <link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css" />
+    <link rel="stylesheet" href="../../node_modules/@fontsource-variable/jetbrains-mono/wght.css" />
+    <link rel="stylesheet" href="../../node_modules/@fontsource/roboto/400.css" />
+    <link rel="stylesheet" href="../../node_modules/@fontsource/roboto/500.css" />
+    <link rel="stylesheet" href="../../node_modules/@fontsource/roboto/700.css" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="bg-grid"></div>
+    <div class="bg-glow"></div>
+
+    <header class="titlebar">
+      <div class="brand">
+        <img class="wordmark" src="../../assets/vectrix-logo-white-tight.webp" alt="Vectrix" />
+        <span class="brand-sep">/</span>
+        <span class="brand-app">console</span>
+      </div>
+      <div class="titlebar-stats" id="stats"></div>
+      <div class="win-controls">
+        <button class="wc" id="wc-min" title="Minimizar"><svg viewBox="0 0 12 12"><path d="M2 6h8" /></svg></button>
+        <button class="wc" id="wc-max" title="Maximizar"><svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" /></svg></button>
+        <button class="wc wc-close" id="wc-close" title="Cerrar"><svg viewBox="0 0 12 12"><path d="M3 3l6 6M9 3l-6 6" /></svg></button>
+      </div>
+    </header>
+
+    <div class="layout">
+      <aside class="sidebar">
+        <div class="sidebar-head">
+          <span class="label">SESIONES <span class="count" id="count">0</span></span>
+          <button class="btn-new" id="btn-new" title="Nueva sesión (Ctrl+Shift+T)">
+            <svg viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" /></svg>
+          </button>
+        </div>
+        <ul class="session-list" id="session-list"></ul>
+        <div class="sidebar-foot">
+          <kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>T</kbd> nueva
+          <span class="dot-sep">·</span>
+          <kbd>Alt</kbd><kbd>1-9</kbd> ir
+        </div>
+      </aside>
+
+      <main class="stage">
+        <div class="stage-head" id="stage-head" hidden>
+          <div class="sh-left">
+            <span class="sh-status" id="sh-status"></span>
+            <span class="sh-name" id="sh-name"></span>
+            <span class="sh-cwd" id="sh-cwd"></span>
+          </div>
+          <div class="sh-right">
+            <span class="sh-title" id="sh-title"></span>
+            <button class="ghost" id="sh-action"></button>
+          </div>
+        </div>
+        <div class="terminals" id="terminals"></div>
+
+        <div class="empty" id="empty">
+          <div class="empty-logo"><span class="isologo xl"></span></div>
+          <h1>Sin sesiones activas</h1>
+          <p>Abrí una sesión de Claude Code en cualquier repo o worktree.</p>
+          <button class="primary" id="empty-new">
+            Nueva sesión <span class="kbds"><kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>T</kbd></span>
+          </button>
+        </div>
+      </main>
+    </div>
+
+    <footer class="statusbar">
+      <span class="sb-item"><span class="sb-led"></span>claude code</span>
+      <span class="sb-item" id="sb-counts"></span>
+      <span class="sb-spacer"></span>
+      <span class="sb-item mono" id="sb-clock"></span>
+    </footer>
+
+    <!-- modal nueva sesión -->
+    <div class="modal-back" id="modal" hidden>
+      <div class="modal">
+        <div class="modal-head">
+          <span class="isologo sm"></span>
+          <span>Nueva sesión</span>
+        </div>
+        <div class="field">
+          <label>Carpeta</label>
+          <input id="m-filter" placeholder="Filtrar repos y worktrees…" autocomplete="off" spellcheck="false" />
+        </div>
+        <ul class="folder-list" id="m-folders"></ul>
+        <div class="field row">
+          <div class="grow">
+            <label>Nombre <span class="opt">(opcional)</span></label>
+            <input id="m-name" placeholder="ej. fix matching BYD" autocomplete="off" spellcheck="false" />
+          </div>
+          <button class="ghost" id="m-pick">Otra carpeta…</button>
+        </div>
+        <div class="modal-foot">
+          <span class="hint"><kbd>↑</kbd><kbd>↓</kbd> elegir · <kbd>Enter</kbd> abrir · <kbd>Esc</kbd> cancelar</span>
+          <button class="primary" id="m-go">Abrir Claude</button>
+        </div>
+      </div>
+    </div>
+
+    <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
+    <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+    <script src="../../node_modules/@xterm/addon-web-links/lib/addon-web-links.js"></script>
+    <script src="app.js"></script>
+  </body>
+</html>

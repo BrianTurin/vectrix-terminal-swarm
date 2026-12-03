@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# Lanzador de Vectrix Console
+DIR="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"
+ELECTRON="$DIR/node_modules/electron/dist/electron"
+SANDBOX="$DIR/node_modules/electron/dist/chrome-sandbox"
+FLAGS=(--ozone-platform-hint=auto --enable-features=WaylandWindowDecorations)
+# Ubuntu exige chrome-sandbox con setuid root; si no está, se corre sin sandbox de Chromium
+if [ "$(stat -c '%u %a' "$SANDBOX" 2>/dev/null)" != "0 4755" ]; then
+  FLAGS+=(--no-sandbox)
+fi
+exec "$ELECTRON" "${FLAGS[@]}" "$DIR" "$@"
