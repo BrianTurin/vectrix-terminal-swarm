@@ -3,7 +3,8 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
-const pty = require('node-pty');
+const net = require('net');
+const { spawn } = require('child_process');
 
 const HOME = os.homedir();
 const STORE = () => path.join(app.getPath('userData'), 'sessions.json');
@@ -104,22 +105,123 @@ function conversationExists(uuid, cwd) {
 
 const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
-// ---------- pty ----------
-function spawnClaude(meta, { cols = 120, rows = 34 } = {}) {
-  const resume = conversationExists(meta.claudeSessionId, meta.cwd);
-  const args = resume
-    ? `--resume ${q(meta.claudeSessionId)}`
-    : `--session-id ${q(meta.claudeSessionId)}`;
+// ---------- pty (en un sostenedor aparte: ver holder.js) ----------
+// Cada sesión corre dentro de un proceso propio que no depende de la consola: cerrar o reiniciar la
+// consola (por ejemplo, si la pantalla se rompe) no corta lo que Claude está haciendo. Al volver, la
+// consola se reengancha al socket de cada sesión viva.
+const SOCK_DIR = path.join(
+  process.env.XDG_RUNTIME_DIR || os.tmpdir(),
+  `vectrix-console-${process.getuid?.() ?? 0}`,
+  crypto.createHash('sha1').update(app.getPath('userData')).digest('hex').slice(0, 10),
+);
+const sockPath = (id) => path.join(SOCK_DIR, `${id}.sock`);
 
-  // shell interactivo + login: mismo PATH/nvm que en una terminal normal
-  const proc = pty.spawn(SHELL, ['-lic', `exec ${CLAUDE_CMD} ${args}`], {
-    name: 'xterm-256color',
-    cols,
-    rows,
-    cwd: fs.existsSync(meta.cwd) ? meta.cwd : HOME,
-    env: { ...process.env, TERM: 'xterm-256color', COLORTERM: 'truecolor' },
+// cliente del sostenedor con la misma forma que una pty de node-pty (onData, onExit, write, resize, kill)
+function connectHolder(id, timeoutMs = 1500) {
+  return new Promise((resolve) => {
+    const sock = net.connect(sockPath(id));
+    const dataFns = [];
+    const exitFns = [];
+    let hello = null;
+    let done = false;
+    let exited = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve(v);
+    };
+    const timer = setTimeout(() => {
+      sock.destroy();
+      finish(null);
+    }, timeoutMs);
+    const fireExit = (code) => {
+      if (exited) return;
+      exited = true;
+      for (const f of exitFns) f({ exitCode: code });
+    };
+    const proc = {
+      onData: (f) => dataFns.push(f),
+      onExit: (f) => exitFns.push(f),
+      write: (d) => !sock.destroyed && sock.write(JSON.stringify({ t: 'w', d }) + '\n'),
+      resize: (c, r) => !sock.destroyed && sock.write(JSON.stringify({ t: 'r', c, r }) + '\n'),
+      kill: () => !sock.destroyed && sock.write(JSON.stringify({ t: 'k' }) + '\n'),
+      detach: () => {
+        exited = true; // soltar sin avisar "terminó": la sesión sigue viva en su sostenedor
+        sock.destroy();
+      },
+    };
+    sock.setEncoding('utf8');
+    let acc = '';
+    sock.on('data', (s) => {
+      acc += s;
+      let i;
+      while ((i = acc.indexOf('\n')) >= 0) {
+        const line = acc.slice(0, i);
+        acc = acc.slice(i + 1);
+        let m;
+        try {
+          m = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (m.t === 'hello') {
+          hello = m;
+          finish({ proc, buf: m.buf || '' });
+        } else if (m.t === 'd') for (const f of dataFns) f(m.d);
+        else if (m.t === 'x') fireExit(m.code);
+      }
+    });
+    sock.on('error', () => finish(null));
+    // si el sostenedor se muere sin avisar (lo mataron), la sesión terminó
+    sock.on('close', () => {
+      if (!hello) return finish(null);
+      fireExit(null);
+    });
   });
+}
 
+function startHolder(meta, cols, rows) {
+  const resume = conversationExists(meta.claudeSessionId, meta.cwd);
+  const args = resume ? `--resume ${q(meta.claudeSessionId)}` : `--session-id ${q(meta.claudeSessionId)}`;
+  fs.mkdirSync(SOCK_DIR, { recursive: true, mode: 0o700 });
+  const child = spawn(process.execPath, [path.join(__dirname, 'holder.js')], {
+    detached: true, // su propio grupo de procesos: cerrar la consola no lo arrastra
+    stdio: 'ignore',
+    cwd: HOME,
+    env: {
+      ...process.env,
+      ELECTRON_RUN_AS_NODE: '1',
+      VX_HOLDER: JSON.stringify({
+        sock: sockPath(meta.id),
+        // shell interactivo + login: mismo PATH/nvm que en una terminal normal
+        shell: SHELL,
+        args: ['-lic', `exec ${CLAUDE_CMD} ${args}`],
+        cwd: fs.existsSync(meta.cwd) ? meta.cwd : HOME,
+        cols,
+        rows,
+      }),
+    },
+  });
+  child.unref();
+}
+
+// engancharse a la sesión viva o, si no hay, arrancarla
+async function attachOrStart(meta, { cols = 120, rows = 34 } = {}) {
+  let got = await connectHolder(meta.id, 600);
+  if (!got) {
+    startHolder(meta, cols, rows);
+    for (let i = 0; i < 50 && !got; i++) {
+      await new Promise((r) => setTimeout(r, 100));
+      if (fs.existsSync(sockPath(meta.id))) got = await connectHolder(meta.id);
+    }
+  }
+  if (!got) return { error: 'No se pudo abrir la sesión' };
+  wireProc(meta, got.proc, got.buf);
+  return publicMeta(meta);
+}
+
+function wireProc(meta, proc, buf) {
   const entry = sessions.get(meta.id);
   entry.proc = proc;
   meta.running = true;
@@ -128,8 +230,9 @@ function spawnClaude(meta, { cols = 120, rows = 34 } = {}) {
 
   // Copia de la salida para el replay (por si el renderer se recarga): trozos sueltos que se recortan
   // de a tandas. Concatenar y cortar un string de 2 MB en cada trozo que llegaba era lo más caro del proceso.
-  entry.chunks = [];
-  entry.size = 0;
+  // Arranca con lo que guardó el sostenedor (lo que pasó mientras la consola estaba cerrada).
+  entry.chunks = buf ? [buf] : [];
+  entry.size = buf ? buf.length : 0;
   entry.out = [];
   clearTimeout(entry.flush);
   entry.flush = null;
@@ -321,7 +424,7 @@ ipcMain.handle('claude:history', async () => {
   return out;
 });
 
-ipcMain.handle('sessions:create', (_e, { cwd, name, cols, rows, resumeId, title }) => {
+ipcMain.handle('sessions:create', async (_e, { cwd, name, cols, rows, resumeId, title }) => {
   // sin esto la sesión arrancaba callada en HOME y quedaba anotada con una carpeta que no existe
   try {
     if (typeof cwd !== 'string' || !fs.statSync(cwd).isDirectory()) throw new Error('no es carpeta');
@@ -344,7 +447,11 @@ ipcMain.handle('sessions:create', (_e, { cwd, name, cols, rows, resumeId, title 
     running: false,
   };
   sessions.set(meta.id, { meta, proc: null });
-  const out = spawnClaude(meta, { cols, rows });
+  const out = await attachOrStart(meta, { cols, rows });
+  if (out.error) {
+    sessions.delete(meta.id);
+    return out;
+  }
   scheduleSave();
   return out;
 });
@@ -352,7 +459,7 @@ ipcMain.handle('sessions:create', (_e, { cwd, name, cols, rows, resumeId, title 
 ipcMain.handle('sessions:resume', (_e, id, size) => {
   const entry = sessions.get(id);
   if (!entry || entry.proc) return entry && publicMeta(entry.meta);
-  return spawnClaude(entry.meta, size);
+  return attachOrStart(entry.meta, size);
 });
 
 ipcMain.handle('sessions:stop', (_e, id) => {
@@ -426,7 +533,7 @@ ipcMain.handle('taller:adopt', async (_e, id, size) => {
     running: false,
   };
   sessions.set(meta.id, { meta, proc: null });
-  const out = spawnClaude(meta, size);
+  const out = await attachOrStart(meta, size);
   scheduleSave();
   return { meta: out };
 });
@@ -576,15 +683,7 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
-  let closeAskedAt = 0;
-  win.on('close', (e) => {
-    if (closeConfirmed || quitting || !busyCount) return;
-    // si el renderer no contesta (colgado), un segundo intento seguido cierra igual
-    if (Date.now() - closeAskedAt < 4000 || win.webContents.isCrashed()) return;
-    closeAskedAt = Date.now();
-    e.preventDefault();
-    send('win:confirm-close', busyCount);
-  });
+  // cerrar ya no pregunta: las sesiones siguen trabajando en sus sostenedores (holder.js)
   win.on('closed', () => {
     win = null;
   });
@@ -631,12 +730,20 @@ app.on('second-instance', () => {
   }
 });
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   if (!gotLock) return; // ya hay una consola abierta: esta instancia sólo la trae al frente
   const store = loadStore();
   for (const m of store.sessions) {
     sessions.set(m.id, { meta: { ...m, running: false, exitCode: null }, proc: null });
   }
+  // las sesiones que siguieron trabajando con la consola cerrada: reengancharse con lo que escribieron
+  await Promise.all(
+    [...sessions.values()].map(async ({ meta }) => {
+      if (!fs.existsSync(sockPath(meta.id))) return;
+      const got = await connectHolder(meta.id);
+      if (got) wireProc(meta, got.proc, got.buf);
+    }),
+  );
   activeId = sessions.has(store.active) ? store.active : null;
   // guardado periódico (título, última actividad) por si la PC se cae; sólo si cambió algo
   setInterval(() => {
@@ -659,6 +766,7 @@ app.on('before-quit', () => {
   } catch {}
   quitting = true;
   taller?.stop();
-  for (const { proc } of sessions.values()) proc?.kill();
+  // las sesiones NO se cortan: siguen en sus sostenedores y la consola se reengancha al volver
+  for (const { proc } of sessions.values()) proc?.detach?.();
 });
 app.on('window-all-closed', () => app.quit());

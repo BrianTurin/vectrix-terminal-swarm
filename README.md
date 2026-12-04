@@ -11,8 +11,8 @@ App de escritorio (Electron + xterm.js + node-pty) con un listado de sesiones de
 - **Subagentes**: cada sesión muestra debajo los subagentes que lanzó (activos y los que terminaron hace poco); click para ver lo que están haciendo.
 - **Estado en vivo** por sesión — trabajando / pide permiso / te espera / lista / cerrada — leído del título que emite Claude Code y, con los hooks instalados, de sus pedidos de permiso.
 - **Notificaciones** de escritorio cuando una sesión termina o pide permiso. `Ctrl+Shift+A` (o el contador de arriba) salta a la próxima que te necesita.
-- **Sin sustos**: detener una sesión que está trabajando o cerrar la ventana con sesiones trabajando pide confirmación.
-- **Memoria de sesiones**: si la app se cierra o la PC se cae, al volver se reabren solas las sesiones que estaban abiertas (`claude --resume`) y queda seleccionada la que estabas mirando. El guardado es atómico y periódico.
+- **Cerrar no corta nada**: cada sesión corre en su propio proceso (`src/holder.js`), independiente de la ventana. Cerrar o reiniciar la consola deja a Claude trabajando; al volver se reengancha con todo lo que escribió mientras tanto. Sólo **Detener** corta una sesión (y pide confirmación si está trabajando).
+- **Memoria de sesiones**: si la PC se cae o se cierra la sesión de usuario, al volver se reabren solas las sesiones que estaban abiertas (`claude --resume`) y queda seleccionada la que estabas mirando. El guardado es atómico y periódico.
 - **Intro de arranque** "entrando al futuro de los vehículos" (`assets/intro.mp4`): llega el auto Vectrix, Vex te invita a subir de copiloto, arrancás y entrás al túnel; el logo de ARTEKIUM cruza el warp justo cuando aparece la ciudad del futuro y cierra con el logo. Se saltea con cualquier tecla o click.
 - **Agentes (vista 3D)**: autos reales, texturas PBR e iluminación HDRI; cada sesión de Claude Code de la PC es un robot Vex trabajando en una manzana con taller, concesionario, distribuidor de repuestos y terminal automotriz. Va a la estación según la herramienta que usa, toma mate cuando termina, se duerme si queda quieta y se va caminando al cerrarse; cada robot se llama según la tarea que está haciendo (el título que Claude Code le pone a la conversación); una Vex de PartScope acompaña a cada robot que trabaja, y se suma una más por cada subagente; en el depósito, otra maneja el autoelevador. Cuando una sesión sube a testing o prod (MR a main, tag `prod-*`, deploy) llega un camión **TESTING**/**PROD**, el agente carga los pedidos y el camión se va cuando la sesión termina. Click en un robot abre su terminal.
 - **Enjambre**: al crear una terminal, un enjambre de nano-drones sale del botón "+" y arma la pantalla.
@@ -63,7 +63,7 @@ El hook solo manda a `127.0.0.1` el evento, la herramienta y un detalle corto (n
 
 ### Actualizaciones
 
-Si la instalaste con `git clone`, la consola revisa al arrancar (y cada 6 h) si hay commits nuevos en `main`. Cuando los hay, aparece **Versión nueva · N cambios** en la barra de abajo; el botón **Actualizar** hace `git pull`, reinstala dependencias si cambiaron y reinicia la app (las sesiones abiertas se reabren solas). Si tenés cambios locales en el repo de la consola, te avisa y no toca nada.
+Si la instalaste con `git clone`, la consola revisa al arrancar (y cada 6 h) si hay commits nuevos en `main`. Cuando los hay, aparece **Versión nueva · N cambios** en la barra de abajo; el botón **Actualizar** hace `git pull`, reinstala dependencias si cambiaron y reinicia la app (las sesiones siguen trabajando y se reenganchan). Si tenés cambios locales en el repo de la consola, te avisa y no toca nada.
 
 ## Atajos
 
