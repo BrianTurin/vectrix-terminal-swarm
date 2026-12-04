@@ -1,41 +1,48 @@
 /* ---------- intro: entrando al futuro de los vehículos (video + capas) ---------- */
+/* Todo lo animado es opacity/transform: lo compone la GPU sin repintar. Los blur animados a pantalla
+   completa (sobre el video y sobre la consola entera) eran lo que hacía perder cuadros. */
 body.intro-on .titlebar,
 body.intro-on .layout,
 body.intro-on .statusbar { opacity: 0; }
 body.intro-reveal .titlebar,
 body.intro-reveal .layout,
-body.intro-reveal .statusbar { animation: vx-reveal 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
-body.intro-reveal .layout { animation-delay: 0.08s; }
-body.intro-reveal .statusbar { animation-delay: 0.16s; }
+body.intro-reveal .statusbar { animation: vx-reveal 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+body.intro-reveal .layout { animation-delay: 0.06s; }
+body.intro-reveal .statusbar { animation-delay: 0.12s; }
 @keyframes vx-reveal {
-  from { opacity: 0; transform: scale(0.985); filter: blur(8px) brightness(1.6); }
-  to { opacity: 1; transform: none; filter: none; }
+  from { opacity: 0; transform: scale(0.985); }
+  to { opacity: 1; transform: none; }
 }
 
 .intro {
-  position: fixed; inset: 0; z-index: 1000;
+  position: fixed; inset: 0; z-index: 2000;
   background: #04060a; overflow: hidden; cursor: none;
 }
 .intro.p-exit { animation: vx-intro-out 0.6s cubic-bezier(0.6, 0, 0.8, 0.4) forwards; }
-@keyframes vx-intro-out { to { opacity: 0; transform: scale(1.08); filter: blur(10px); } }
+@keyframes vx-intro-out { to { opacity: 0; transform: scale(1.06); } }
 
 .intro-media {
   position: absolute; inset: 0; width: 100%; height: 100%;
-  object-fit: cover; transform-origin: 50% 42%;
+  object-fit: cover; transform-origin: 50% 42%; will-change: transform;
 }
 /* ciudad de día: zoom lento que sigue sobre el cuadro congelado */
-.intro.p-flash .intro-media { transform: scale(1.07); transition: transform 3.6s cubic-bezier(0.2, 0.6, 0.3, 1); }
-.intro-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.intro.p-flash .intro-media { transform: scale(1.07); transition: transform 4.2s cubic-bezier(0.2, 0.6, 0.3, 1); }
+/* ARTEKIUM: canvas ya rasterizado; sólo cambia transform/opacity */
+.intro-firma {
+  position: absolute; left: 50%; top: 40%; height: auto; pointer-events: none;
+  opacity: 0; transform: translate(-50%, -50%) scale(0.42); will-change: transform, opacity;
+}
 .intro-vignette {
   position: absolute; inset: 0; pointer-events: none;
   background: radial-gradient(ellipse at 50% 50%, transparent 55%, rgba(0, 0, 0, 0.55) 100%);
 }
-/* velo para que el logo blanco se lea sobre la ciudad clara */
+/* velo para que el logo y la frase, blancos, se lean sobre la ciudad clara */
 .intro-scrim {
   position: absolute; inset: 0; pointer-events: none; opacity: 0;
-  background: radial-gradient(ellipse 60% 45% at 50% 42%, rgba(4, 10, 24, 0.42), rgba(4, 10, 24, 0.12) 65%, transparent);
+  background: radial-gradient(ellipse 62% 50% at 50% 46%, rgba(4, 10, 24, 0.74), rgba(4, 10, 24, 0.4) 60%, transparent);
+  transition: opacity 0.6s ease-out;
 }
-.intro.p-logo .intro-scrim { opacity: 1; transition: opacity 0.6s ease-out; }
+.intro.p-logo .intro-scrim { opacity: 1; }
 
 .intro-flash {
   position: absolute; inset: 0; pointer-events: none; opacity: 0;
@@ -53,13 +60,14 @@ body.intro-reveal .statusbar { animation-delay: 0.16s; }
 }
 .intro-logo .isologo {
   width: min(240px, 26vh); height: min(192px, 21vh);
-  opacity: 0; transform: scale(3.2); filter: blur(24px);
+  opacity: 0; transform: scale(3.2); will-change: transform, opacity;
+  filter: drop-shadow(0 0 30px var(--vx-glow)) drop-shadow(0 0 80px rgba(60, 130, 255, 0.5));
 }
 .intro.p-logo .intro-logo .isologo { animation: vx-slam 0.75s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
 @keyframes vx-slam {
-  0% { opacity: 0; transform: scale(3.2); filter: blur(24px); }
-  45% { opacity: 1; filter: blur(0) drop-shadow(0 0 30px var(--vx-glow)); }
-  100% { opacity: 1; transform: scale(1); filter: drop-shadow(0 0 30px var(--vx-glow)) drop-shadow(0 0 80px rgba(60, 130, 255, 0.5)); }
+  0% { opacity: 0; transform: scale(3.2); }
+  45% { opacity: 1; }
+  100% { opacity: 1; transform: scale(1); }
 }
 .intro-logo img {
   height: min(54px, 6vh);
@@ -70,10 +78,11 @@ body.intro-reveal .statusbar { animation-delay: 0.16s; }
 @keyframes vx-wipe { to { clip-path: inset(0 0 0 0); } }
 .tagline {
   margin: 0; min-height: 1.4em;
-  font: 600 14px var(--mono); letter-spacing: 0.42em; color: #dcebff;
-  text-shadow: 0 0 10px var(--vx-glow), 0 2px 8px rgba(0, 0, 0, 0.7);
+  font: 600 clamp(16px, 1.35vw, 24px) var(--mono); letter-spacing: 0.32em; color: #fff;
+  text-shadow: 0 0 3px rgba(4, 10, 24, 0.95), 0 1px 10px rgba(4, 10, 24, 0.9), 0 0 22px var(--vx-glow);
   white-space: nowrap;
 }
+.tagline .off { opacity: 0; }
 
 .intro-skip {
   position: absolute; right: 40px; top: 36px;

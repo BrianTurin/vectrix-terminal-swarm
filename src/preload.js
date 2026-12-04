@@ -1,4 +1,4 @@
-const { contextBridge, ipcRenderer } = require('electron');
+const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 contextBridge.exposeInMainWorld('vx', {
   list: () => ipcRenderer.invoke('sessions:list'),
@@ -25,14 +25,25 @@ contextBridge.exposeInMainWorld('vx', {
   openPath: (p) => ipcRenderer.send('open-path', p),
   claudeImage: (sid, cwd, n) => ipcRenderer.invoke('claude:image', sid, cwd, n),
   killExternal: (id) => ipcRenderer.invoke('taller:kill', id),
+  history: () => ipcRenderer.invoke('claude:history'),
+  // ruta real de un archivo soltado sobre la terminal (File no trae la ruta con el sandbox)
+  pathForFile: (file) => {
+    try {
+      return webUtils.getPathForFile(file);
+    } catch {
+      return '';
+    }
+  },
+  setBusy: (n) => ipcRenderer.send('ui:busy', n),
   win: {
     minimize: () => ipcRenderer.send('win:minimize'),
     maximize: () => ipcRenderer.send('win:maximize'),
     close: () => ipcRenderer.send('win:close'),
+    closeConfirmed: () => ipcRenderer.send('win:close-confirmed'),
   },
   home: ipcRenderer.sendSync('home'),
   on: (channel, fn) => {
-    const allowed = ['pty:data', 'pty:exit', 'session:focus', 'win:state', 'taller:state', 'taller:ship', 'taller:ship-done', 'update:available', 'update:progress'];
+    const allowed = ['pty:data', 'pty:exit', 'session:focus', 'sessions:meta', 'win:state', 'win:confirm-close', 'taller:state', 'taller:ship', 'taller:ship-done', 'update:available', 'update:progress'];
     if (!allowed.includes(channel)) return;
     ipcRenderer.on(channel, (_e, ...args) => fn(...args));
   },

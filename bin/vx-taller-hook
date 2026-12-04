@@ -2,12 +2,20 @@
 # Hook global de Claude Code para el Taller de Vectrix Console.
 # Manda a la consola (127.0.0.1) solo datos chicos: evento, herramienta y un detalle corto.
 # Nunca bloquea: con la consola cerrada falla en silencio y siempre sale con 0.
-import json, os, re, sys, urllib.request
+#
+# Corre antes de CADA herramienta de CADA sesión de la PC, así que tiene que ser liviano: socket
+# crudo en vez de urllib (que arrastra http, email y ssl: el doble de arranque), `re` sólo cuando
+# hace falta y sin esperar la respuesta de la consola.
+import json, os, sys
+
 
 # tipo de despliegue según el comando: prod (tag prod-*/release), test (MR o merge a main/develop),
 # push (push común) o '' si no es despliegue
 def ship_kind(cmd):
     c = cmd.lower()
+    if not any(w in c for w in ('prod', 'release', 'deploy', 'merge', 'push', 'pipeline', 'testing', ' mr', ' pr ')):
+        return ''
+    import re
     if re.search(r'\bprod-\d|release|--prod\b|deploy.*\bprod', c):
         return 'prod'
     if re.search(r'\bvx\s+mr\b|glab\s+mr\s+(create|merge)|gh\s+pr\s+(create|merge)|\bmerge\b.*\b(main|develop)\b|pipeline|deploy|testing', c):
@@ -15,6 +23,12 @@ def ship_kind(cmd):
     if re.search(r'\bgit\s+push\b', c):
         return 'push'
     return ''
+
+
+def host_of(url):
+    rest = url.split('://', 1)[-1]
+    return rest.split('/', 1)[0]
+
 
 def main():
     try:
@@ -26,6 +40,7 @@ def main():
     ti = h.get('tool_input') or {}
     detail = ''
     ship = ''
+    ntype = ''
     if ev == 'PreToolUse':
         if 'file_path' in ti or 'notebook_path' in ti:
             detail = os.path.basename(str(ti.get('file_path') or ti.get('notebook_path') or ''))
@@ -36,28 +51,36 @@ def main():
         elif tool in ('Grep', 'Glob'):
             detail = str(ti.get('pattern', ''))
         elif tool == 'WebFetch':
-            detail = re.sub(r'^https?://([^/]+).*$', r'\1', str(ti.get('url', '')))
+            detail = host_of(str(ti.get('url', '')))
         elif tool == 'WebSearch':
             detail = str(ti.get('query', ''))
         elif tool in ('Agent', 'Task'):
             detail = str(ti.get('description', ''))
     elif ev == 'Notification':
         detail = str(h.get('message', ''))
-    payload = {
+        # permission_prompt | idle_prompt | elicitation_dialog | auth_success (según la versión de Claude Code)
+        ntype = str(h.get('notification_type', '') or '')
+    body = json.dumps({
         'event': ev,
         'session_id': h.get('session_id', ''),
         'tool': tool,
         'detail': detail[:80],
         'ship': ship,
-    }
-    port = os.environ.get('VX_TALLER_PORT', '47821')
-    req = urllib.request.Request(
-        f'http://127.0.0.1:{port}/hook',
-        data=json.dumps(payload).encode(),
-        headers={'Content-Type': 'application/json'},
-        method='POST',
-    )
-    urllib.request.urlopen(req, timeout=0.3)
+        'ntype': ntype,
+    }).encode()
+    port = int(os.environ.get('VX_TALLER_PORT', '47821'))
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(0.12)  # loopback: si no conecta al toque, la consola no está
+    try:
+        s.connect(('127.0.0.1', port))
+        s.sendall(
+            b'POST /hook HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: '
+            + str(len(body)).encode() + b'\r\n\r\n' + body
+        )
+    finally:
+        s.close()
+
 
 try:
     main()

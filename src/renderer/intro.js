@@ -1,37 +1,45 @@
 // Intro "entrando al futuro de los vehículos": video (assets/intro.mp4) con capas encima.
 // - Túnel (7.2–9.5 s) en cámara lenta, con rampa de velocidad para salir sin tirón.
-// - Warp: ARTEKIUM cruza hacia la cámara y llega justo con el flash del cambio a día.
+// - Warp: ARTEKIUM aparece, se deja leer y cruza hacia la cámara justo con el flash del cambio a día.
 // - Ciudad de día: logo Vectrix + frase; el último cuadro queda congelado con un zoom lento.
+//
+// Para que no se trabe: todo lo que se mueve encima del video es transform/opacity (lo resuelve la GPU,
+// sin repintar), no hay filtros animados a pantalla completa y la consola no abre ninguna sesión hasta
+// que la intro empieza a irse (window.vxIntroGate; app.js lo espera antes de arrancar las sesiones).
 (() => {
   'use strict';
   const q = new URLSearchParams(location.search);
   if (q.get('intro') === '0' || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const MUTE = q.get('mute') === '1';
 
+  let openGate = () => {};
+  window.vxIntroGate = new Promise((r) => (openGate = r));
+  // pase lo que pase con el video, la consola arranca
+  const failsafe = setTimeout(() => finish(), 25000);
+
   // tiempos en segundos del video
   const T = {
-    firma: 9.5, // ARTEKIUM sale del warp…
+    firma: 8.55, // ARTEKIUM sale del fondo del túnel (oscuro: se lee) y se queda ~1,3 s a tamaño de lectura…
     flash: 10.24, // …y pasa por la cámara justo cuando aparece la ciudad de día
     logo: 10.3,
     tagline: 10.85,
-    hold: 1.9, // segundos de cuadro congelado después del final del video
+    hold: 2.4, // segundos de cuadro congelado después del final del video (la frase completa se lee ~2 s)
     out: 0.6,
   };
   const TAGLINE = 'BIENVENIDO AL FUTURO DE LOS VEHÍCULOS';
-  const TAG_CPS = 0.032;
+  const TAG_CPS = 0.024;
 
   const el = document.createElement('div');
   el.className = 'intro intro-video';
   el.innerHTML = `
     <video class="intro-media" src="../../assets/intro.mp4" preload="auto" playsinline ${MUTE ? 'muted' : ''}></video>
-    <canvas class="intro-canvas"></canvas>
     <div class="intro-vignette"></div>
     <div class="intro-scrim"></div>
     <div class="intro-flash"></div>
     <div class="intro-logo">
       <span class="isologo"></span>
       <img src="../../assets/vectrix-logo-white-tight.webp" alt="Vectrix" />
-      <p class="tagline"></p>
+      <p class="tagline"><span class="on"></span><span class="off"></span></p>
     </div>
     <div class="intro-skip">click o cualquier tecla para saltar</div>`;
   document.body.appendChild(el);
@@ -39,56 +47,69 @@
 
   const $ = (s) => el.querySelector(s);
   const video = $('.intro-media');
-  const cv = $('.intro-canvas');
-  const g = cv.getContext('2d');
-  const tagEl = $('.tagline');
+  const tagOn = $('.tagline .on');
+  const tagOff = $('.tagline .off');
+  tagOff.textContent = TAGLINE; // la frase ocupa su lugar desde el principio: las letras aparecen sin correrse
 
-  // logo oficial de Artekium (versión clara, del sitio artekium.com)
-  // se rasteriza una sola vez con su brillo; escalar un SVG con sombra en cada cuadro hacía perder cuadros
-  let logoBmp = null;
+  // logo oficial de Artekium (versión clara, del sitio artekium.com). Se rasteriza una sola vez con su
+  // brillo en un canvas propio y después sólo se le cambia transform/opacity: antes se redibujaba
+  // escalado en un canvas a pantalla completa en cada cuadro.
+  let firma = null;
   const artekium = new Image();
   artekium.onload = () => {
     const w = 1200;
     const h = Math.round((w * artekium.naturalHeight) / artekium.naturalWidth);
-    const pad = 60;
+    const pad = 150;
     const c = document.createElement('canvas');
+    c.className = 'intro-firma';
     c.width = w + pad * 2;
     c.height = h + pad * 2;
     const x = c.getContext('2d');
-    x.shadowColor = 'rgba(150,170,255,0.9)';
-    x.shadowBlur = 40;
+    // velo oscuro detrás (viaja con el logo): sobre los destellos claros del warp el lema no se leía
+    x.save();
+    x.translate(c.width / 2, c.height / 2);
+    x.scale(1, c.height / c.width);
+    const veil = x.createRadialGradient(0, 0, 0, 0, 0, c.width / 2);
+    veil.addColorStop(0, 'rgba(3,8,22,0.78)');
+    veil.addColorStop(0.55, 'rgba(3,8,22,0.5)');
+    veil.addColorStop(1, 'rgba(3,8,22,0)');
+    x.fillStyle = veil;
+    x.fillRect(-c.width / 2, -c.width / 2, c.width, c.width);
+    x.restore();
+    // halo oscuro pegado a las letras (el lema violeta se perdía sobre los destellos) y encima el brillo
+    x.shadowColor = 'rgba(2,6,20,0.95)';
+    x.shadowBlur = 22;
     x.drawImage(artekium, pad, pad, w, h);
-    logoBmp = c;
+    x.drawImage(artekium, pad, pad, w, h);
+    x.shadowColor = 'rgba(150,170,255,0.55)';
+    x.shadowBlur = 26;
+    x.drawImage(artekium, pad, pad, w, h);
+    c.style.width = `calc(min(34vw, 520px) * ${(c.width / w).toFixed(3)})`;
+    el.insertBefore(c, $('.intro-flash'));
+    firma = c;
   };
   artekium.src = '../../assets/artekium-logo-white.svg';
 
-  let W = 0;
-  let H = 0;
-  function resize() {
-    const dpr = window.devicePixelRatio || 1;
-    W = innerWidth;
-    H = innerHeight;
-    cv.width = W * dpr;
-    cv.height = H * dpr;
-    g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  }
-  resize();
-  addEventListener('resize', resize);
-
-  // ARTEKIUM sale del warp y pasa por la cámara justo con el flash del cambio a día
+  // ARTEKIUM: entra chico desde el fondo del túnel, llega rápido a tamaño de lectura, se queda (~1,3 s
+  // en total: antes eran 0,6 s y no se llegaba a leer) y recién ahí acelera hacia la cámara, para pasar
+  // justo con el flash
+  let firmaOn = false;
   function drawFirma(t) {
+    if (!firma) return;
     const u = (t - T.firma) / (T.flash + 0.12 - T.firma);
-    if (u < 0 || u > 1 || !logoBmp) return;
-    const p = Math.pow(u, 2.6);
-    const s = 0.2 + 7 * p;
-    const w = Math.min(W * 0.34, 520) * (logoBmp.width / 1200);
-    const h = (w * logoBmp.height) / logoBmp.width;
-    g.save();
-    g.globalAlpha = Math.min(1, u / 0.15) * (u > 0.85 ? (1 - u) / 0.15 : 1);
-    g.translate(W / 2, H * 0.4);
-    g.scale(s, s);
-    g.drawImage(logoBmp, -w / 2, -h / 2, w, h);
-    g.restore();
+    if (u < 0 || u > 1) {
+      if (firmaOn) {
+        firmaOn = false;
+        firma.style.opacity = '0';
+      }
+      return;
+    }
+    firmaOn = true;
+    const READ = 0.75;
+    const k = Math.min(1, u / READ);
+    const s = u < READ ? 0.42 + 0.6 * (1 - Math.pow(1 - k, 3)) : 1.02 + 6.5 * Math.pow((u - READ) / (1 - READ), 2.4);
+    firma.style.opacity = String(Math.min(1, u / 0.08) * (u > 0.92 ? (1 - u) / 0.08 : 1));
+    firma.style.transform = `translate(-50%, -50%) scale(${s.toFixed(4)})`;
   }
 
   // ---------- reloj: el del video; al terminar sigue con el reloj del sistema (cuadro congelado) ----------
@@ -99,16 +120,19 @@
   video.addEventListener('ended', () => (endedAt = performance.now()));
   video.addEventListener('error', () => finish());
 
+  let shown = 0;
   function frame() {
     if (done) return;
     const t = clock();
-    g.clearRect(0, 0, W, H);
     drawFirma(t);
-    el.classList.toggle('p-flash', t >= T.flash);
-    el.classList.toggle('p-logo', t >= T.logo);
-    const nch = Math.floor(Math.max(0, t - T.tagline) / TAG_CPS);
-    const txt = TAGLINE.slice(0, nch);
-    if (tagEl.textContent !== txt) tagEl.textContent = txt;
+    if (t >= T.flash) el.classList.add('p-flash');
+    if (t >= T.logo) el.classList.add('p-logo');
+    const nch = Math.min(TAGLINE.length, Math.floor(Math.max(0, t - T.tagline) / TAG_CPS));
+    if (nch !== shown) {
+      shown = nch;
+      tagOn.textContent = TAGLINE.slice(0, nch);
+      tagOff.textContent = TAGLINE.slice(nch);
+    }
     if (endedAt !== null && t >= video.duration + T.hold) exit();
     requestAnimationFrame(frame);
   }
@@ -118,6 +142,7 @@
     exiting = true;
     el.classList.add('p-exit');
     document.body.classList.add('intro-reveal');
+    openGate(); // la consola empieza a abrir las sesiones mientras la intro se va
     const v0 = video.volume;
     const t0 = performance.now();
     const fade = () => {
@@ -132,13 +157,17 @@
   function finish() {
     if (done) return;
     done = true;
+    clearTimeout(failsafe);
+    openGate();
     removeEventListener('keydown', block, true);
     removeEventListener('mousedown', block, true);
-    removeEventListener('resize', resize);
     video.pause();
+    video.removeAttribute('src'); // suelta el decodificador y la memoria del video
+    video.load();
     el.remove();
     document.body.classList.remove('intro-on');
     document.body.classList.add('intro-reveal');
+    setTimeout(() => document.body.classList.remove('intro-reveal'), 1200);
     window.dispatchEvent(new Event('vx:intro-done'));
   }
 

@@ -2157,6 +2157,7 @@ let raf = 0;
 let last = 0;
 let hover = null;
 let lightT = 0;
+let assignT = 0;
 let focus = null; // { target, pos } para animar la cámara
 
 function resize() {
@@ -2173,6 +2174,7 @@ function resize() {
 }
 
 let shadowTick = 0;
+let declutterTick = 0;
 function frame(ms) {
   raf = 0;
   if (!visible) return;
@@ -2183,6 +2185,12 @@ function frame(ms) {
   if (t - lightT > 5) {
     lightT = t;
     lighting();
+  }
+  // el puesto de cada robot depende del tiempo (a los 2 min sin herramienta vuelve a su lugar) y la
+  // consola ya no manda el estado cuando no cambió nada: se reparte cada tanto desde acá
+  if (t - assignT > 2) {
+    assignT = t;
+    assign();
   }
   if (focus) {
     const k = 1 - Math.exp(-dt * 3);
@@ -2200,9 +2208,10 @@ function frame(ms) {
   if ((shadowTick = (shadowTick + 1) % 2) === 0) renderer.shadowMap.needsUpdate = true;
   composer.render();
   labels.render(scene, camera);
-  declutter(dt);
+  // medir las etiquetas fuerza un layout: uno de cada dos cuadros alcanza
+  if ((declutterTick ^= 1)) declutter(dt * 2);
   checkTip();
-  updateCounter();
+  if (tipCheck % 15 === 1) updateCounter();
   raf = requestAnimationFrame(frame);
 }
 
@@ -2391,13 +2400,8 @@ vx.on('taller:ship-done', ({ id }) => {
 new ResizeObserver(() => visible && resize()).observe(root);
 
 // ---------- selector de vista ----------
-function setView(v) {
-  document.querySelectorAll('.view-tab').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
-  document.body.classList.toggle('view-taller', v === 'taller');
-  show(v === 'taller');
-  if (v !== 'taller') requestAnimationFrame(() => fitActive());
-}
-window.setView = setView;
+// app.js importa este módulo recién la primera vez que se abre Agentes y lo prende/apaga con show().
+export { show };
 window.vxTaller = {
   ship: (id, kind = 'test', detail = '') => shipFor(id, kind, detail),
   ships: () => [...ships.values()].map((x) => ({ x: +x.g.position.x.toFixed(1), z: x.g.position.z, state: x.state, boxes: x.boxes, vis: x.g.visible, inScene: !!x.g.parent })),
@@ -2448,7 +2452,6 @@ window.vxTaller = {
     focus = { target: new THREE.Vector3(b.cx, 0.8, cz), pos: new THREE.Vector3(b.cx, 10, cz + (b.row === 'n' ? 12 : 9)) };
   },
 };
-document.querySelectorAll('.view-tab').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
 
 // ======================================================================================
 // estudio: renders de referencia (auto con branding Vectrix + Vex copiloto)

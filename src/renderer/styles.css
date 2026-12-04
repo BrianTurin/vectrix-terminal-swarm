@@ -39,6 +39,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 button { font: inherit; color: inherit; cursor: pointer; }
+/* foco visible sólo con teclado */
+:focus { outline: none; }
+button:focus-visible, .fl-item:focus-visible { outline: 2px solid var(--vx-bright); outline-offset: 1px; }
 kbd {
   font: 500 10px var(--mono);
   padding: 1px 5px;
@@ -111,6 +114,11 @@ kbd {
   background: rgba(255, 255, 255, 0.015);
 }
 .stat b { color: var(--text); font-weight: 600; }
+.st-led { width: 6px; height: 6px; border-radius: 50%; flex: none; }
+.st-led.w { background: var(--working); box-shadow: 0 0 6px var(--working); }
+.st-led.a { background: var(--attention); box-shadow: 0 0 6px var(--attention); }
+button.stat.jump { -webkit-app-region: no-drag; cursor: pointer; color: var(--attention); border-color: oklch(0.8 0.15 75 / 0.35); background: oklch(0.8 0.15 75 / 0.08); transition: background 0.12s; }
+button.stat.jump:hover { background: oklch(0.8 0.15 75 / 0.18); }
 .win-controls { display: flex; height: 100%; -webkit-app-region: no-drag; }
 .wc {
   width: 46px; height: 100%;
@@ -186,10 +194,17 @@ body.ext-on #session-list .session.active::before { display: none; }
 .ext-msg.assistant { align-self: flex-start; background: var(--panel); border: 1px solid var(--line); }
 .ext-msg.tool { align-self: flex-start; font: 11.5px var(--mono); color: var(--faint); padding: 1px 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .ext-empty { margin: auto; color: var(--faint); font-size: 13px; }
-.session-list::-webkit-scrollbar, .folder-list::-webkit-scrollbar { width: 8px; }
-.session-list::-webkit-scrollbar-thumb, .folder-list::-webkit-scrollbar-thumb {
+.session-scroll::-webkit-scrollbar, .folder-list::-webkit-scrollbar, .ext-log::-webkit-scrollbar { width: 8px; }
+.session-scroll::-webkit-scrollbar-thumb, .folder-list::-webkit-scrollbar-thumb, .ext-log::-webkit-scrollbar-thumb {
   background: var(--panel-3); border-radius: 4px;
 }
+.session-scroll::-webkit-scrollbar-thumb:hover, .folder-list::-webkit-scrollbar-thumb:hover, .ext-log::-webkit-scrollbar-thumb:hover { background: #1c2533; }
+
+/* borde del panel: se arrastra para cambiar el ancho; Ctrl+Shift+B lo oculta */
+.sidebar-resizer { flex: none; width: 7px; margin: 0 -4px 0 -3px; cursor: col-resize; position: relative; z-index: 3; }
+.sidebar-resizer::after { content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px; background: transparent; transition: background 0.15s; }
+.sidebar-resizer:hover::after, .sidebar-resizer.on::after { background: var(--vx); box-shadow: 0 0 8px var(--vx-glow); }
+body.sb-off .sidebar, body.sb-off .sidebar-resizer { display: none; }
 
 .session {
   position: relative;
@@ -224,6 +239,7 @@ body.ext-on #session-list .session.active::before { display: none; }
 }
 .st-working .s-dot { background: var(--working); box-shadow: 0 0 8px var(--working); animation: pulse 1.1s ease-in-out infinite; }
 .st-attention .s-dot { background: var(--attention); box-shadow: 0 0 10px var(--attention); }
+.st-permission .s-dot { background: var(--attention); box-shadow: 0 0 10px var(--attention); animation: pulse 0.9s ease-in-out infinite; }
 .st-idle .s-dot { background: var(--done); box-shadow: 0 0 6px var(--vx-glow); }
 .st-exited .s-dot { background: transparent; border: 1.5px solid var(--dead); }
 @keyframes pulse { 50% { transform: scale(0.6); opacity: 0.55; } }
@@ -245,6 +261,8 @@ body.ext-on #session-list .session.active::before { display: none; }
 }
 .st-working .s-badge { color: var(--working); background: oklch(0.8 0.13 220 / 0.1); }
 .st-attention .s-badge { color: var(--attention); background: oklch(0.8 0.15 75 / 0.12); }
+.st-permission .s-badge { color: #1a1200; background: var(--attention); }
+.session.st-permission:not(.active) { border-color: oklch(0.8 0.15 75 / 0.3); }
 .st-idle .s-badge { color: var(--muted); }
 .st-exited .s-badge { color: var(--faint); }
 
@@ -284,6 +302,9 @@ body.ext-on #session-list .session.active::before { display: none; }
   font-size: 11px; color: var(--faint);
 }
 .dot-sep { margin: 0 6px; }
+.sidebar-foot { display: flex; align-items: center; white-space: nowrap; }
+.foot-more { margin-left: auto; border: 0; background: none; padding: 0; color: var(--faint); font: inherit; text-decoration: underline dotted; text-underline-offset: 3px; }
+.foot-more:hover { color: var(--vx-bright); }
 
 /* stage */
 .stage { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
@@ -311,7 +332,7 @@ body.ext-on #session-list .session.active::before { display: none; }
   white-space: nowrap;
 }
 .sh-status.st-working { color: var(--working); box-shadow: 0 0 12px -2px var(--working); }
-.sh-status.st-attention { color: var(--attention); box-shadow: 0 0 12px -2px var(--attention); }
+.sh-status.st-attention, .sh-status.st-permission { color: var(--attention); box-shadow: 0 0 12px -2px var(--attention); }
 .sh-status.st-idle { color: var(--vx); }
 .sh-status.st-exited { color: var(--faint); }
 
@@ -324,9 +345,26 @@ body.ext-on #session-list .session.active::before { display: none; }
   border: 1px solid var(--line);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4), 0 20px 50px -20px rgba(0, 0, 0, 0.8),
     inset 0 1px 0 rgba(255, 255, 255, 0.02);
-  visibility: hidden;
+  /* las que no se ven van con display:none: xterm deja de dibujarlas y sus animaciones no corren
+     (con visibility:hidden seguían dibujando todas, cada una con su canvas) */
+  display: none;
 }
-.term.active { visibility: visible; }
+.term.active, .term.measuring { display: block; }
+.term.measuring:not(.active) { visibility: hidden; }
+/* tapada por la vista Agentes o por una conversación de otra terminal: tampoco dibuja */
+body.view-taller .term.active, body.ext-on .term.active { display: none; }
+/* vista dividida: dos terminales lado a lado; la que tiene el teclado lleva el borde marcado */
+.terminals.split-on .term.pane-l, .terminals.split-on .term.pane-r { display: block; }
+.terminals.split-on .pane-l { right: calc(50% + 5px); }
+.terminals.split-on .pane-r { left: calc(50% + 5px); }
+.terminals.split-on .term.active { border-color: oklch(0.65 0.14 249.7 / 0.55); }
+body.view-taller .terminals.split-on .term, body.ext-on .terminals.split-on .term { display: none; }
+.session.paned { box-shadow: inset 2px 0 0 var(--line-strong); }
+.terminals.dropping::after {
+  content: 'Soltá para escribir la ruta en la terminal'; position: absolute; inset: 0; z-index: 12; border-radius: 10px;
+  display: grid; place-items: center; font: 500 13px var(--mono); color: var(--vx-bright); pointer-events: none;
+  background: oklch(0.45 0.13 250 / 0.16); border: 1px dashed var(--vx);
+}
 .term.st-working { border-color: oklch(0.8 0.13 220 / 0.25); }
 .term .xterm { height: 100%; }
 .term .xterm-viewport { background: transparent !important; }
@@ -373,6 +411,7 @@ body.ext-on #session-list .session.active::before { display: none; }
 }
 .primary:hover { filter: brightness(1.1); box-shadow: 0 0 24px -2px var(--vx-glow), inset 0 1px 0 rgba(255, 255, 255, 0.2); }
 .primary kbd { color: rgba(255, 255, 255, 0.75); border-color: rgba(255, 255, 255, 0.25); }
+.primary.danger { border-color: oklch(0.7 0.19 25 / 0.7); background: linear-gradient(180deg, oklch(0.6 0.19 25), oklch(0.5 0.18 25)); box-shadow: 0 0 18px -4px oklch(0.65 0.19 25 / 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.15); }
 .ghost {
   padding: 6px 12px; border-radius: 7px;
   border: 1px solid var(--line-strong); background: rgba(255, 255, 255, 0.02);
@@ -397,6 +436,24 @@ body.ext-on #session-list .session.active::before { display: none; }
 .sb-c b { font-weight: 600; }
 .sb-c.w b { color: var(--working); }
 .sb-c.a b { color: var(--attention); }
+.sb-btn { border: 0; background: none; padding: 0 2px; height: 100%; display: inline-flex; align-items: center; color: var(--faint); font: inherit; }
+.sb-btn:hover { color: var(--text); }
+.sb-btn svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.3; }
+body:not(.sb-off) .sb-btn#sb-toggle { color: var(--muted); }
+
+/* diálogos (confirmaciones, atajos) */
+.dialog-back { z-index: 1100; padding-top: 22vh; }
+.dialog { width: 460px; }
+.d-body { color: var(--muted); font-size: 13px; line-height: 1.55; margin: -2px 0 18px; }
+.d-btns { display: flex; gap: 8px; }
+.d-btns .ghost { padding: 8px 14px; border-radius: 8px; font-size: 13px; }
+.dialog:has(.keys) { width: 560px; }
+.keys { display: flex; flex-direction: column; gap: 5px; max-height: 60vh; overflow-y: auto; }
+.keys h3 { margin: 10px 0 2px; font: 600 10px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); }
+.keys h3:first-child { margin-top: 0; }
+.keys > div { display: flex; align-items: baseline; gap: 14px; }
+.keys > div > span:first-child { flex: none; width: 210px; color: var(--faint); }
+.keys > div > span:last-child { color: var(--text); }
 
 /* modal */
 .modal-back {
@@ -594,21 +651,22 @@ body.view-taller .stage-head, body.view-taller .terminals, body.view-taller .emp
 .ctx-item.armed { background: oklch(0.55 0.18 25 / 0.2); font-weight: 600; }
 .ctx-sep { height: 1px; background: var(--line); margin: 4px 6px; }
 .ctx-toast {
-  position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 1001;
+  position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%); z-index: 1200; pointer-events: none;
   background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px;
   font-size: 12.5px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
 }
 
 /* máscara sobre el logo de Claude Code (ver maskClaudeLogo en app.js) */
 .vx-logo-mask {
-  background-image: url('../../assets/vectrix-isologo-circle-blue.webp') !important;
-  background-repeat: no-repeat !important;
-  background-position: center !important;
-  background-size: contain !important;
-  background-color: #080b10 !important;
+  /* el fondo tapa el logo de Claude desde el primer cuadro; lo que aparece suave es la V (::before) */
+  background-color: #080b10;
   position: absolute;
   z-index: 10;
   pointer-events: none;
+}
+.vx-logo-mask::before {
+  content: ''; position: absolute; inset: 0;
+  background: url('../../assets/vectrix-isologo-circle-blue.webp') center / contain no-repeat;
 }
 
 /* ---------- branding de la terminal ---------- */
@@ -656,16 +714,18 @@ body.view-taller .stage-head, body.view-taller .terminals, body.view-taller .emp
 @keyframes vx-v-breathe { 50% { opacity: 0.11; } }
 @keyframes vx-scan { to { transform: translateY(calc(100vh)); } }
 
-/* el isologo que tapa el logo de Claude aparece suave y brilla lento mientras trabaja */
-.vx-logo-mask { animation: vx-logo-in 0.7s cubic-bezier(0.16, 1, 0.3, 1) both; }
-.term.st-working .vx-logo-mask {
-  animation: vx-logo-in 0.7s cubic-bezier(0.16, 1, 0.3, 1) both, vx-logo-glow 3.5s ease-in-out 0.7s infinite;
+/* el isologo que tapa el logo de Claude aparece suave la primera vez (clase .vx-in, la pone app.js al
+   colocarlo: al volver a una sesión no se repite) y brilla lento mientras trabaja */
+.vx-logo-mask.vx-in::before { animation: vx-logo-in 0.6s cubic-bezier(0.16, 1, 0.3, 1) both; }
+.term.st-working .vx-logo-mask::before { animation: vx-logo-glow 3.5s ease-in-out infinite; }
+.term.st-working .vx-logo-mask.vx-in::before {
+  animation: vx-logo-in 0.6s cubic-bezier(0.16, 1, 0.3, 1) both, vx-logo-glow 3.5s ease-in-out 0.6s infinite;
 }
-@keyframes vx-logo-in { from { opacity: 0; transform: scale(0.85); filter: blur(3px); } }
+@keyframes vx-logo-in { from { opacity: 0; transform: scale(0.85); } }
 @keyframes vx-logo-glow { 50% { filter: drop-shadow(0 0 5px var(--vx-glow)); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .term::before, .term::after, .vx-logo-mask { animation: none !important; }
+  .term::before, .term::after, .vx-logo-mask::before { animation: none !important; }
 }
 
 /* ---------- imágenes de Claude Code ([Image #N]) ---------- */
@@ -699,3 +759,61 @@ body.view-taller .stage-head, body.view-taller .terminals, body.view-taller .emp
   width: 26px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); cursor: pointer; font-size: 13px;
 }
 .term-search button:hover { background: var(--panel-3); color: var(--text); }
+
+/* ---------- miniaturas de [Image #N] dibujadas en la terminal ---------- */
+.vx-img-layer { position: absolute; inset: 0; pointer-events: none; z-index: 9; }
+.vx-img-inline {
+  position: absolute; width: auto; object-fit: contain; pointer-events: auto; cursor: zoom-in;
+  border-radius: 3px; border: 1px solid oklch(0.62 0.13 250 / 0.3); background: #05070b;
+  animation: vx-img-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.vx-img-inline:hover { border-color: var(--vx-bright); box-shadow: 0 0 0 1px var(--vx-glow); }
+
+/* ---------- ir a… (Ctrl+Shift+P) ---------- */
+.palette { width: 680px; padding: 10px; }
+.pal-input {
+  width: 100%; height: 42px; padding: 0 14px; margin-bottom: 8px;
+  background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line-strong); border-radius: 9px;
+  color: var(--text); font: 15px var(--sans, inherit); outline: none;
+}
+.pal-input:focus { border-color: var(--vx); box-shadow: 0 0 0 3px oklch(0.65 0.14 249.7 / 0.18); }
+.pal-list { max-height: min(52vh, 460px); margin-bottom: 0; }
+.pal-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: baseline; gap: 10px; cursor: pointer; }
+.pal-item .pal-tag { font: 600 10px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); white-space: nowrap; }
+.pal-item .pal-key { font: 11px var(--mono); color: var(--faint); white-space: nowrap; min-width: 0; }
+.pal-item.st-working .pal-tag { color: var(--vx-bright); }
+.pal-item.st-permission .pal-tag, .pal-item.st-attention .pal-tag { color: var(--warn, #f5b84a); }
+.pal-item.act .n { color: var(--muted); }
+.pal-item.act.sel .n { color: var(--vx-bright); }
+.pal-foot { padding: 8px 6px 2px; color: var(--faint); font-size: 11px; }
+
+/* contexto en uso de la conversación */
+.s-ctx { flex: none; color: var(--faint); }
+.s-ctx:empty { display: none; }
+.s-ctx::before { content: '◔ '; opacity: 0.7; }
+
+/* en pausa: abierta al cerrar la consola, todavía sin reanudar (opción "reanudar sólo la activa") */
+.st-asleep .s-dot { background: transparent; border: 1.5px dashed var(--muted); }
+.st-asleep .s-name { color: var(--muted); }
+.st-asleep .s-badge { color: var(--muted); }
+.sh-status.st-asleep { color: var(--muted); }
+
+/* mismo mensaje a varias sesiones */
+.dialog:has(.bc) { width: 560px; }
+.bc textarea {
+  width: 100%; resize: vertical; min-height: 84px; padding: 10px 12px;
+  background: rgba(0, 0, 0, 0.35); border: 1px solid var(--line-strong); border-radius: 8px;
+  color: var(--text); font: 13px/1.45 var(--mono); outline: none;
+}
+.bc textarea:focus { border-color: var(--vx); box-shadow: 0 0 0 3px oklch(0.65 0.14 249.7 / 0.18); }
+.bc-head { display: flex; align-items: center; gap: 10px; margin: 12px 0 6px; font: 600 10px var(--mono); letter-spacing: 0.14em; text-transform: uppercase; color: var(--muted); }
+.bc-head span { margin-right: auto; }
+.bc-list { max-height: 34vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px; background: #070a0f; }
+.bc-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 12.5px; }
+.bc-row:hover { background: rgba(255, 255, 255, 0.03); }
+.bc-row .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-row .t { font: 600 10px var(--mono); letter-spacing: 0.1em; text-transform: uppercase; color: var(--faint); }
+.bc-row.st-working .t { color: var(--vx-bright); }
+.bc-row input { accent-color: var(--vx); }
+.primary:disabled { opacity: 0.45; cursor: default; }

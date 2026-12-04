@@ -11,7 +11,10 @@ const CLAUDE_PROJECTS = path.join(HOME, '.claude', 'projects');
 // carpeta donde se buscan repos para sugerir (override: VX_REPOS_DIR)
 const REPOS_DIR = process.env.VX_REPOS_DIR || path.join(HOME, 'repositories');
 const SHELL = process.env.SHELL || '/bin/bash';
+// comando que se lanza en cada sesión (override: VX_CLAUDE_CMD, p. ej. un wrapper o un binario de prueba)
+const CLAUDE_CMD = process.env.VX_CLAUDE_CMD || 'claude';
 const BUFFER_MAX = 2_000_000; // replay si el renderer se recarga
+const OUT_BATCH_MS = 4; // la salida de la pty se agrupa antes de mandarla al renderer
 
 /** id -> { meta, proc } */
 const sessions = new Map();
@@ -24,6 +27,8 @@ let updater = null;
 // para reabrirla sola si la app se cerró o la PC se cayó.
 let activeId = null;
 let quitting = false;
+let dirty = false; // hay algo sin guardar (título, actividad, orden…)
+let saveTimer = null;
 
 function loadStore() {
   for (const f of [STORE(), STORE() + '.bak']) {
@@ -45,7 +50,10 @@ function saveStore() {
     title: meta.title || '',
     createdAt: meta.createdAt,
     lastActivity: meta.lastActivity,
-    open: !!meta.running,
+    // "open" = tiene que estar abierta. No es lo mismo que "running": al arrancar, hasta que el renderer
+    // la reanuda (y con la intro en pantalla tarda), todavía no corre; si la app se cerraba en ese rato
+    // se guardaba como cerrada y la sesión no volvía a abrirse sola.
+    open: !!meta.open,
   }));
   // escritura atómica: tmp + fsync + rename, y copia de la versión anterior
   // (un corte de luz en medio de la escritura no puede dejar el archivo roto)
@@ -63,10 +71,28 @@ function saveStore() {
     fs.copyFileSync(file, `${file}.bak`);
   } catch {}
   fs.renameSync(tmp, file);
+  dirty = false;
+  clearTimeout(saveTimer);
+  saveTimer = null;
+}
+
+// Guardado diferido: varios cambios seguidos (renombrar, reordenar, cambiar de sesión) hacen una sola
+// escritura con fsync en vez de una por cambio, y nunca traban el proceso principal en el momento.
+function scheduleSave(ms = 400) {
+  dirty = true;
+  if (saveTimer) return;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    try {
+      saveStore();
+    } catch {}
+  }, ms);
 }
 
 // ¿Claude ya escribió la conversación a disco? (si no, --resume falla)
-function conversationExists(uuid) {
+function conversationExists(uuid, cwd) {
+  // lo normal: la carpeta del proyecto es el cwd con los no-alfanuméricos como "-"
+  if (cwd && fs.existsSync(path.join(CLAUDE_PROJECTS, String(cwd).replace(/[^a-zA-Z0-9]/g, '-'), `${uuid}.jsonl`))) return true;
   try {
     return fs
       .readdirSync(CLAUDE_PROJECTS)
@@ -80,13 +106,13 @@ const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
 
 // ---------- pty ----------
 function spawnClaude(meta, { cols = 120, rows = 34 } = {}) {
-  const resume = conversationExists(meta.claudeSessionId);
+  const resume = conversationExists(meta.claudeSessionId, meta.cwd);
   const args = resume
     ? `--resume ${q(meta.claudeSessionId)}`
     : `--session-id ${q(meta.claudeSessionId)}`;
 
   // shell interactivo + login: mismo PATH/nvm que en una terminal normal
-  const proc = pty.spawn(SHELL, ['-lic', `exec claude ${args}`], {
+  const proc = pty.spawn(SHELL, ['-lic', `exec ${CLAUDE_CMD} ${args}`], {
     name: 'xterm-256color',
     cols,
     rows,
@@ -97,23 +123,51 @@ function spawnClaude(meta, { cols = 120, rows = 34 } = {}) {
   const entry = sessions.get(meta.id);
   entry.proc = proc;
   meta.running = true;
+  meta.open = true;
   meta.exitCode = null;
 
-  entry.buffer = '';
-  proc.onData((data) => {
-    meta.lastActivity = Date.now();
-    entry.buffer += data;
-    if (entry.buffer.length > BUFFER_MAX) entry.buffer = entry.buffer.slice(-BUFFER_MAX);
+  // Copia de la salida para el replay (por si el renderer se recarga): trozos sueltos que se recortan
+  // de a tandas. Concatenar y cortar un string de 2 MB en cada trozo que llegaba era lo más caro del proceso.
+  entry.chunks = [];
+  entry.size = 0;
+  entry.out = [];
+  clearTimeout(entry.flush);
+  entry.flush = null;
+  const flush = () => {
+    clearTimeout(entry.flush);
+    entry.flush = null;
+    if (!entry.out.length) return;
+    const data = entry.out.length === 1 ? entry.out[0] : entry.out.join('');
+    entry.out = [];
     send('pty:data', meta.id, data);
+  };
+  proc.onData((data) => {
+    if (entry.proc !== proc) return;
+    meta.lastActivity = Date.now();
+    dirty = true;
+    entry.chunks.push(data);
+    entry.size += data.length;
+    if (entry.size > BUFFER_MAX * 1.5) {
+      const all = entry.chunks.join('').slice(-BUFFER_MAX);
+      entry.chunks = [all];
+      entry.size = all.length;
+    }
+    // un solo mensaje al renderer por tanda: cuando Claude escribe mucho llegan cientos de trozos por segundo
+    entry.out.push(data);
+    if (!entry.flush) entry.flush = setTimeout(flush, OUT_BATCH_MS);
   });
   proc.onExit(({ exitCode }) => {
     if (entry.proc !== proc) return;
+    flush();
     entry.proc = null;
     meta.running = false;
     meta.exitCode = exitCode;
     send('pty:exit', meta.id, exitCode);
     // al salir de la app las sesiones mueren, pero tienen que quedar marcadas como abiertas
-    if (!quitting) saveStore();
+    if (!quitting) {
+      meta.open = false;
+      scheduleSave();
+    }
   });
   return publicMeta(meta);
 }
@@ -133,7 +187,21 @@ function gitBranch(cwd) {
   }
 }
 
-const publicMeta = (m) => ({ ...m, branch: gitBranch(m.cwd) });
+const publicMeta = (m) => {
+  m.branch = gitBranch(m.cwd);
+  return { ...m };
+};
+// la rama cambia mientras la sesión trabaja (checkout, worktree): se revisa cada tanto y se avisa si cambió
+function refreshBranches() {
+  for (const { meta } of sessions.values()) {
+    if (!meta.running) continue;
+    const b = gitBranch(meta.cwd);
+    if (b !== meta.branch) {
+      meta.branch = b;
+      send('sessions:meta', meta.id, { branch: b });
+    }
+  }
+}
 
 // ---------- carpetas sugeridas ----------
 function listDirs(base) {
@@ -165,22 +233,119 @@ function suggestedFolders() {
 // ---------- IPC ----------
 ipcMain.handle('sessions:list', () => [...sessions.values()].map(({ meta }) => publicMeta(meta)));
 
-ipcMain.handle('sessions:buffer', (_e, id) => sessions.get(id)?.buffer || '');
+ipcMain.handle('sessions:buffer', (_e, id) => sessions.get(id)?.chunks?.join('') || '');
 
-ipcMain.handle('sessions:create', (_e, { cwd, name, cols, rows }) => {
+// Conversaciones guardadas de Claude Code (todas las carpetas), las más recientes primero: para volver
+// a abrir una que ya no está en la lista. Sólo se lee la cola de cada archivo (título y carpeta).
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+async function readSlice(file, start, len) {
+  const fh = await fs.promises.open(file, 'r');
+  try {
+    const buf = Buffer.alloc(len);
+    const { bytesRead } = await fh.read(buf, 0, len, start);
+    return buf.toString('utf8', 0, bytesRead);
+  } finally {
+    await fh.close();
+  }
+}
+ipcMain.handle('claude:history', async () => {
+  const files = [];
+  let dirs = [];
+  try {
+    dirs = await fs.promises.readdir(CLAUDE_PROJECTS);
+  } catch {
+    return [];
+  }
+  for (const d of dirs) {
+    let names = [];
+    try {
+      names = await fs.promises.readdir(path.join(CLAUDE_PROJECTS, d));
+    } catch {
+      continue;
+    }
+    await Promise.all(
+      names
+        .filter((n) => n.endsWith('.jsonl') && UUID.test(n.slice(0, -6)))
+        .map(async (n) => {
+          try {
+            const file = path.join(CLAUDE_PROJECTS, d, n);
+            const st = await fs.promises.stat(file);
+            if (st.size > 600) files.push({ file, id: n.slice(0, -6), mtime: st.mtimeMs, size: st.size });
+          } catch {}
+        }),
+    );
+  }
+  files.sort((a, b) => b.mtime - a.mtime);
+  const out = [];
+  for (const f of files.slice(0, 80)) {
+    try {
+      const len = Math.min(f.size, 256 * 1024);
+      const tail = await readSlice(f.file, f.size - len, len);
+      let title = '';
+      let ai = '';
+      const lines = tail.split('\n');
+      for (let i = lines.length - 1; i >= 0 && !title; i--) {
+        const l = lines[i];
+        try {
+          if (l.includes('"custom-title"')) title = JSON.parse(l).customTitle || '';
+          else if (!ai && l.includes('"ai-title"')) ai = JSON.parse(l).aiTitle || '';
+        } catch {}
+      }
+      title ||= ai;
+      let cwd = '';
+      const at = tail.lastIndexOf('"cwd":"');
+      if (at >= 0) {
+        const end = tail.indexOf('"', at + 7);
+        try {
+          cwd = JSON.parse(tail.slice(at + 6, end + 1));
+        } catch {}
+      }
+      if (!title) {
+        // sin título: el primer mensaje que escribiste
+        const head = await readSlice(f.file, 0, Math.min(f.size, 48 * 1024));
+        for (const l of head.split('\n')) {
+          if (!l.includes('"type":"user"')) continue;
+          try {
+            const c = JSON.parse(l).message?.content;
+            const t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((x) => x.type === 'text').map((x) => x.text).join(' ') : '';
+            if (t.trim() && !t.trim().startsWith('<')) {
+              title = t.trim().replace(/\s+/g, ' ').slice(0, 80);
+              break;
+            }
+          } catch {}
+        }
+      }
+      if (cwd) out.push({ id: f.id, cwd, title: title.slice(0, 80), mtime: f.mtime, size: f.size });
+    } catch {}
+  }
+  return out;
+});
+
+ipcMain.handle('sessions:create', (_e, { cwd, name, cols, rows, resumeId, title }) => {
+  // sin esto la sesión arrancaba callada en HOME y quedaba anotada con una carpeta que no existe
+  try {
+    if (typeof cwd !== 'string' || !fs.statSync(cwd).isDirectory()) throw new Error('no es carpeta');
+  } catch {
+    return { error: `La carpeta no existe: ${cwd}` };
+  }
+  // abrir una conversación guardada (historial): tiene que existir y no estar ya en la lista
+  if (resumeId != null) {
+    if (typeof resumeId !== 'string' || !UUID.test(resumeId) || !conversationExists(resumeId, cwd)) return { error: 'No encontré esa conversación' };
+    if ([...sessions.values()].some((e) => e.meta.claudeSessionId === resumeId)) return { error: 'Esa conversación ya está en la lista' };
+  }
   const meta = {
     id: crypto.randomUUID(),
-    claudeSessionId: crypto.randomUUID(),
+    claudeSessionId: resumeId || crypto.randomUUID(),
     name: name?.trim() || path.basename(cwd),
     cwd,
-    title: '',
+    title: typeof title === 'string' ? title.slice(0, 300) : '',
     createdAt: Date.now(),
     lastActivity: Date.now(),
     running: false,
   };
   sessions.set(meta.id, { meta, proc: null });
   const out = spawnClaude(meta, { cols, rows });
-  saveStore();
+  scheduleSave();
   return out;
 });
 
@@ -200,16 +365,19 @@ ipcMain.handle('sessions:remove', (_e, id) => {
   if (!entry) return;
   const proc = entry.proc;
   entry.proc = null;
+  clearTimeout(entry.flush);
   proc?.kill();
   sessions.delete(id);
-  saveStore();
+  if (activeId === id) activeId = null;
+  scheduleSave();
 });
 
 ipcMain.handle('sessions:update', (_e, id, patch) => {
   const entry = sessions.get(id);
   if (!entry) return;
-  for (const k of ['name', 'title']) if (k in patch) entry.meta[k] = patch[k];
-  saveStore();
+  if (!patch || typeof patch !== 'object') return;
+  for (const k of ['name', 'title']) if (typeof patch[k] === 'string') entry.meta[k] = patch[k].slice(0, 300);
+  scheduleSave();
 });
 
 ipcMain.handle('sessions:reorder', (_e, ids) => {
@@ -217,7 +385,7 @@ ipcMain.handle('sessions:reorder', (_e, ids) => {
   for (const [id, e] of sessions) if (!reordered.has(id)) reordered.set(id, e);
   sessions.clear();
   for (const [id, e] of reordered) sessions.set(id, e);
-  saveStore();
+  scheduleSave();
 });
 
 ipcMain.handle('update:check', () => updater?.check() ?? null);
@@ -230,7 +398,7 @@ ipcMain.handle('taller:transcript', (_e, id, agentId) => taller?.transcript(id, 
 // ya está en disco) y se reanuda acá con --resume. Dos procesos sobre la misma conversación la rompen.
 ipcMain.handle('taller:adopt', async (_e, id, size) => {
   const p = (taller?.state() || []).find((x) => x.id === id);
-  if (!p) return { error: 'La sesión ya no está abierta' };
+  if (!p || !taller.verify(p)) return { error: 'La sesión ya no está abierta' };
   for (const { meta } of sessions.values()) if (meta.claudeSessionId === id) return { error: 'Ya está en la consola' };
   const alive = () => {
     try {
@@ -259,16 +427,14 @@ ipcMain.handle('taller:adopt', async (_e, id, size) => {
   };
   sessions.set(meta.id, { meta, proc: null });
   const out = spawnClaude(meta, size);
-  saveStore();
+  scheduleSave();
   return { meta: out };
 });
 ipcMain.handle('ui:get-active', () => activeId);
 ipcMain.on('ui:set-active', (_e, id) => {
   if (activeId === id || !sessions.has(id)) return;
   activeId = id;
-  try {
-    saveStore();
-  } catch {}
+  scheduleSave(1500);
 });
 
 ipcMain.on('pty:write', (_e, id, data) => sessions.get(id)?.proc?.write(data));
@@ -289,16 +455,34 @@ ipcMain.handle('folders:pick', async () => {
   return r.canceled ? null : r.filePaths[0];
 });
 
+// Las notificaciones se guardan mientras están en pantalla: sin una referencia viva el recolector
+// de basura se las lleva y el click deja de traer la sesión al frente.
+const liveNotes = new Set();
 ipcMain.on('notify', (_e, id, title, body) => {
-  if (win?.isFocused()) return;
-  const n = new Notification({ title, body, icon: ICON, silent: false });
+  if (win?.isFocused() || !Notification.isSupported()) return;
+  const n = new Notification({ title: String(title || 'Vectrix Console'), body: String(body || ''), icon: ICON, silent: false });
+  liveNotes.add(n);
+  if (liveNotes.size > 30) liveNotes.delete(liveNotes.values().next().value);
+  n.on('close', () => liveNotes.delete(n));
   n.on('click', () => {
+    liveNotes.delete(n);
     if (!win) return;
+    if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
     send('session:focus', id);
   });
   n.show();
+});
+
+// Cerrar la ventana corta el turno de las sesiones que están trabajando (la conversación queda, lo que
+// estaban haciendo no): si hay alguna, primero se pregunta. El renderer avisa cuántas hay.
+let busyCount = 0;
+let closeConfirmed = false;
+ipcMain.on('ui:busy', (_e, n) => (busyCount = Number(n) || 0));
+ipcMain.on('win:close-confirmed', () => {
+  closeConfirmed = true;
+  win?.close();
 });
 
 ipcMain.on('win:minimize', () => win?.minimize());
@@ -314,7 +498,7 @@ ipcMain.on('open-path', (_e, p) => {
 // cerrar una sesión abierta en otra terminal (SIGTERM; la conversación queda guardada)
 ipcMain.handle('taller:kill', (_e, id) => {
   const p = (taller?.state() || []).find((x) => x.id === id);
-  if (!p) return { error: 'La sesión ya no está abierta' };
+  if (!p || !taller.verify(p)) return { error: 'La sesión ya no está abierta' };
   for (const { meta } of sessions.values()) if (meta.claudeSessionId === id) return { error: 'Es de la consola: detenela desde su menú' };
   try {
     process.kill(p.pid, 'SIGTERM');
@@ -328,7 +512,7 @@ ipcMain.handle('taller:kill', (_e, id) => {
 // <tmp>/claude-<uid>/<cwd con no-alfanuméricos como "-">/<id de sesión>/images/N.<ext>.
 // Sólo se lee de ahí, con id de sesión y número validados; vuelve como data URL (la CSP no deja cargar file://).
 const IMG_EXT = { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', webp: 'webp', gif: 'gif' };
-ipcMain.handle('claude:image', (_e, sid, cwd, n) => {
+ipcMain.handle('claude:image', async (_e, sid, cwd, n) => {
   if (typeof sid !== 'string' || !/^[0-9a-f-]{36}$/i.test(sid) || typeof cwd !== 'string' || !Number.isInteger(n) || n < 1 || n > 9999) return null;
   const uid = typeof process.getuid === 'function' ? process.getuid() : '';
   const proj = cwd.replace(/[^a-zA-Z0-9]/g, '-');
@@ -337,8 +521,8 @@ ipcMain.handle('claude:image', (_e, sid, cwd, n) => {
     for (const [ext, mime] of Object.entries(IMG_EXT)) {
       try {
         const f = path.join(dir, `${n}.${ext}`);
-        if (fs.statSync(f).size > 25e6) return null;
-        return `data:image/${mime};base64,${fs.readFileSync(f).toString('base64')}`;
+        if ((await fs.promises.stat(f)).size > 25e6) return null;
+        return `data:image/${mime};base64,${(await fs.promises.readFile(f)).toString('base64')}`;
       } catch {}
     }
   }
@@ -392,6 +576,15 @@ function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e) => e.preventDefault());
+  let closeAskedAt = 0;
+  win.on('close', (e) => {
+    if (closeConfirmed || quitting || !busyCount) return;
+    // si el renderer no contesta (colgado), un segundo intento seguido cierra igual
+    if (Date.now() - closeAskedAt < 4000 || win.webContents.isCrashed()) return;
+    closeAskedAt = Date.now();
+    e.preventDefault();
+    send('win:confirm-close', busyCount);
+  });
   win.on('closed', () => {
     win = null;
   });
@@ -400,13 +593,18 @@ function createWindow() {
 
   // VX_LOG=1 => consola del renderer a stdout (diagnóstico)
   if (process.env.VX_LOG || process.env.VX_SHOT) {
-    win.webContents.on('console-message', (e, _lvl, msg) => console.log('[renderer]', e.message ?? msg));
+    win.webContents.on('console-message', (e) => console.log('[renderer]', e.level || '', e.message, e.sourceId ? `(${path.basename(e.sourceId)}:${e.lineNumber})` : ''));
+    win.webContents.on('render-process-gone', (_e, d) => console.log('[renderer] proceso caído:', d.reason));
   }
-  // VX_SHOT=/ruta.png => captura tras cargar y sale (para pruebas)
+  // VX_SHOT=/ruta.png => captura tras cargar y sale (para pruebas). VX_EVAL=<js> corre antes en el
+  // renderer; si devuelve algo (o una promesa), queda en <ruta.png>.json
   if (process.env.VX_SHOT) {
     win.webContents.on('did-finish-load', () =>
       setTimeout(async () => {
-        if (process.env.VX_EVAL) await win.webContents.executeJavaScript(process.env.VX_EVAL).catch(() => {});
+        if (process.env.VX_EVAL) {
+          const result = await win.webContents.executeJavaScript(process.env.VX_EVAL).catch((e) => ({ error: String(e?.message || e) }));
+          if (result !== undefined) fs.writeFileSync(`${process.env.VX_SHOT}.json`, JSON.stringify(result, null, 1));
+        }
         setTimeout(async () => {
           const img = await win.webContents.capturePage();
           fs.writeFileSync(process.env.VX_SHOT, img.toPNG());
@@ -419,25 +617,29 @@ function createWindow() {
 
 app.setName('Vectrix Console');
 if (process.env.VX_DATA) app.setPath('userData', process.env.VX_DATA);
-if (!app.requestSingleInstanceLock()) app.quit();
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) app.quit();
 app.on('second-instance', () => {
   if (win) {
     if (win.isMinimized()) win.restore();
+    win.show();
     win.focus();
   }
 });
 
 app.whenReady().then(() => {
+  if (!gotLock) return; // ya hay una consola abierta: esta instancia sólo la trae al frente
   const store = loadStore();
   for (const m of store.sessions) {
     sessions.set(m.id, { meta: { ...m, running: false, exitCode: null }, proc: null });
   }
   activeId = sessions.has(store.active) ? store.active : null;
-  // guardado periódico (título, última actividad) por si la PC se cae
+  // guardado periódico (título, última actividad) por si la PC se cae; sólo si cambió algo
   setInterval(() => {
     try {
-      saveStore();
+      if (dirty) saveStore();
     } catch {}
+    refreshBranches();
   }, 20000);
   createWindow();
   // Taller: presencia y actividad de todas las sesiones de Claude de la PC
@@ -448,8 +650,11 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   if (quitting) return;
-  saveStore();
+  try {
+    saveStore();
+  } catch {}
   quitting = true;
+  taller?.stop();
   for (const { proc } of sessions.values()) proc?.kill();
 });
 app.on('window-all-closed', () => app.quit());

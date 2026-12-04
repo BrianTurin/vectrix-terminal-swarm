@@ -25,10 +25,11 @@ function transcriptFor(id, cwd) {
   } catch {}
   return null;
 }
+const RETRY_FILE = 10000; // sesión recién abierta: todavía no hay transcript; no se busca en cada pasada
 function taskTitle(id, cwd) {
   let c = titles.get(id);
-  if (!c || !c.file) {
-    c = { file: transcriptFor(id, cwd), size: -1, title: '' };
+  if (!c || (!c.file && Date.now() - c.at > RETRY_FILE)) {
+    c = { file: transcriptFor(id, cwd), size: -1, title: c?.title || '', at: Date.now() };
     titles.set(id, c);
   }
   if (!c.file) return '';
@@ -43,9 +44,16 @@ function taskTitle(id, cwd) {
     const lines = buf.toString('utf8').split('\n');
     let ai = '';
     let custom = '';
-    for (let i = lines.length - 1; i >= 0 && !(ai && custom); i--) {
+    let ctx = -1;
+    for (let i = lines.length - 1; i >= 0 && !(ai && custom && ctx >= 0); i--) {
       const l = lines[i];
-      if (!custom && l.includes('"custom-title"')) {
+      // contexto en uso = lo que entró al modelo en el último turno de la conversación principal
+      if (ctx < 0 && l.includes('"usage"') && l.includes('"type":"assistant"') && !l.includes('"isSidechain":true')) {
+        try {
+          const u = JSON.parse(l).message?.usage;
+          if (u) ctx = (u.input_tokens || 0) + (u.cache_creation_input_tokens || 0) + (u.cache_read_input_tokens || 0);
+        } catch {}
+      } else if (!custom && l.includes('"custom-title"')) {
         try {
           custom = JSON.parse(l).customTitle || '';
         } catch {}
@@ -57,6 +65,7 @@ function taskTitle(id, cwd) {
     }
     c.size = size;
     c.title = (custom || ai || c.title || '').trim().slice(0, 60);
+    if (ctx >= 0) c.ctx = ctx;
   } catch {}
   return c.title;
 }
@@ -73,6 +82,7 @@ function toolSummary(name, input = {}) {
 // Subagentes: Claude Code guarda cada uno en <transcript sin .jsonl>/subagents/agent-<id>.jsonl con un
 // .meta.json al lado (descripción, tipo, finished). Activo = sin terminar y escrito hace poco.
 const subMeta = new Map(); // archivo meta → { mtime, data }
+const subGone = new Set(); // subagentes terminados hace rato: no se vuelven a mirar
 const SUB_STALE = 15 * 60 * 1000;
 const SUB_DONE_SHOW = 5 * 60 * 1000;
 function subagentsOf(transcript) {
@@ -88,6 +98,8 @@ function subagentsOf(transcript) {
   const out = [];
   for (const f of files) {
     const mf = path.join(dir, f);
+    // una sesión larga junta cientos de subagentes viejos: cada pasada hacía dos stat por cada uno
+    if (subGone.has(mf)) continue;
     const agentId = f.replace(/^agent-/, '').replace(/\.meta\.json$/, '');
     try {
       const ms = fs.statSync(mf).mtimeMs;
@@ -101,7 +113,11 @@ function subagentsOf(transcript) {
         at = Math.max(at, fs.statSync(path.join(dir, `agent-${agentId}.jsonl`)).mtimeMs);
       } catch {}
       const running = !c.data.finished && now - at < SUB_STALE;
-      if (!running && now - at > SUB_DONE_SHOW) continue;
+      if (!running && now - at > SUB_DONE_SHOW) {
+        subGone.add(mf);
+        subMeta.delete(mf);
+        continue;
+      }
       out.push({ agentId, description: c.data.description || c.data.agentType || 'subagente', type: c.data.agentType || '', model: c.data.model || '', running, at });
     } catch {}
   }
@@ -156,6 +172,7 @@ module.exports = function startTaller(send) {
   const presence = new Map(); // sessionId → { name, cwd, status, pid, updatedAt }
   const activity = new Map(); // sessionId → { event, tool, detail, at, waiting, helpers }
   let pushTimer = null;
+  let lastPushed = '';
 
   const alive = (pid) => {
     try {
@@ -163,6 +180,20 @@ module.exports = function startTaller(send) {
       return true;
     } catch (e) {
       return e.code === 'EPERM';
+    }
+  };
+  // ¿El pid sigue siendo esa sesión de Claude? El archivo de presencia guarda el arranque del proceso
+  // (procStart = campo 22 de /proc/<pid>/stat); si el pid se recicló para otro programa, no coincide.
+  // Sin /proc (o sin el dato) alcanza con que el pid esté vivo.
+  const sameProcess = (pid, procStart) => {
+    if (!alive(pid)) return false;
+    if (!procStart) return true;
+    try {
+      const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
+      const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+      return !start || start === String(procStart);
+    } catch {
+      return true;
     }
   };
 
@@ -175,15 +206,17 @@ module.exports = function startTaller(send) {
     for (const f of files) {
       try {
         const d = JSON.parse(fs.readFileSync(path.join(SESSIONS_DIR, f), 'utf8'));
-        if (!d.sessionId || !d.pid || !alive(d.pid)) continue;
+        if (!d.sessionId || !d.pid || !sameProcess(d.pid, d.procStart)) continue;
         seen.add(d.sessionId);
         presence.set(d.sessionId, {
           name: d.name || path.basename(d.cwd || '') || 'claude',
           title: taskTitle(d.sessionId, d.cwd),
           subagents: subagentsOf(titles.get(d.sessionId)?.file),
+          ctx: titles.get(d.sessionId)?.ctx || 0,
           cwd: d.cwd || '',
           status: d.status || 'idle',
           pid: d.pid,
+          procStart: d.procStart || '',
           updatedAt: d.statusUpdatedAt || d.updatedAt || Date.now(),
           startedAt: d.startedAt || Date.now(),
         });
@@ -199,11 +232,16 @@ module.exports = function startTaller(send) {
     return [...presence.entries()].map(([id, p]) => ({ id, ...p, activity: activity.get(id) || null }));
   }
 
+  // sólo se manda si cambió algo: la pasada es cada 1,5 s y casi siempre da lo mismo
   function push() {
     if (pushTimer) return;
     pushTimer = setTimeout(() => {
       pushTimer = null;
-      send('taller:state', state());
+      const st = state();
+      const sig = JSON.stringify(st);
+      if (sig === lastPushed) return;
+      lastPushed = sig;
+      send('taller:state', st);
     }, 80);
   }
 
@@ -230,11 +268,18 @@ module.exports = function startTaller(send) {
         a.detail = '';
         a.waiting = false;
         break;
-      case 'Notification':
-        // permiso pendiente o esperando input
-        a.waiting = true;
-        a.detail = h.detail || '';
+      case 'Notification': {
+        // Sólo cuenta como "te necesita" un pedido de permiso o una pregunta. El aviso de "Claude está
+        // esperando tu mensaje" (sesión quieta un rato) no es un pedido: antes aparecía como permiso.
+        const kind = String(h.ntype || '');
+        const msg = String(h.detail || '');
+        const idle = kind ? /idle|auth/.test(kind) : /waiting for your input|esperando tu/i.test(msg);
+        if (!idle) {
+          a.waiting = true;
+          a.detail = msg;
+        }
         break;
+      }
       case 'SubagentStop':
         a.helpers = Math.max(0, (prev.helpers || 0) - 1);
         break;
@@ -266,7 +311,8 @@ module.exports = function startTaller(send) {
   }
 
   const server = http.createServer((req, res) => {
-    if (req.method !== 'POST' || req.url !== '/hook') {
+    // sólo el hook local: una página abierta en el navegador manda Origin y no tiene nada que hacer acá
+    if (req.method !== 'POST' || req.url !== '/hook' || req.headers.origin) {
       res.writeHead(404).end();
       return;
     }
@@ -294,6 +340,7 @@ module.exports = function startTaller(send) {
 
   return {
     state,
+    verify: (p) => !!p && sameProcess(p.pid, p.procStart),
     transcript: (id, agentId) => {
       const file = transcriptFor(id, presence.get(id)?.cwd);
       return agentId ? readTranscript(subTranscriptFile(file, agentId), { sidechain: true }) : readTranscript(file);

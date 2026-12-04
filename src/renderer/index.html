@@ -57,8 +57,10 @@
           <kbd>Ctrl</kbd><kbd>⇧</kbd><kbd>T</kbd> nueva
           <span class="dot-sep">·</span>
           <kbd>Alt</kbd><kbd>1-9</kbd> ir
+          <button class="foot-more" id="foot-keys" title="Ver todos los atajos">atajos</button>
         </div>
       </aside>
+      <div class="sidebar-resizer" id="sb-resizer" title="Arrastrá para cambiar el ancho · doble click lo restablece"></div>
 
       <main class="stage">
         <div class="stage-head" id="stage-head" hidden>
@@ -91,7 +93,7 @@
           <div class="taller-tip" hidden></div>
         </div>
 
-        <div class="empty" id="empty">
+        <div class="empty" id="empty" hidden>
           <div class="empty-logo"><span class="isologo xl"></span></div>
           <h1>Sin sesiones activas</h1>
           <p>Abrí una sesión de Claude Code en cualquier repo o worktree.</p>
@@ -103,6 +105,9 @@
     </div>
 
     <footer class="statusbar">
+      <button class="sb-btn" id="sb-toggle" title="Mostrar u ocultar el panel de sesiones (Ctrl+Shift+B)">
+        <svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.5" /><path d="M6 3v10" /></svg>
+      </button>
       <span class="sb-item"><span class="sb-led"></span>claude code</span>
       <span class="sb-item" id="sb-counts"></span>
       <span class="sb-spacer"></span>
@@ -150,6 +155,5 @@
     <script src="intro.js"></script>
     <script src="swarm.js"></script>
     <script src="app.js"></script>
-    <script type="module" src="taller3d.js"></script>
   </body>
 </html>
