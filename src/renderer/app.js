@@ -1012,13 +1012,11 @@ function render() {
   setTimeout(run, 250);
 }
 
-let lastBusy = -1;
 let lastStats = '';
 let lastCounts = '';
 function renderNow() {
   const counts = { working: 0, permission: 0, attention: 0, idle: 0, exited: 0, asleep: 0 };
   for (const s of S.values()) counts[(s.state = computeState(s))]++;
-  if (counts.working !== lastBusy) vx.setBusy((lastBusy = counts.working));
 
   const used = new Set();
   const nodes = order.flatMap((id, i) => {
@@ -1116,16 +1114,6 @@ vx.on('win:state', (max) => {
   $('wc-max').innerHTML = max
     ? '<svg viewBox="0 0 12 12"><rect x="2" y="4" width="6" height="6" /><path d="M4 4V2h6v6H8" /></svg>'
     : '<svg viewBox="0 0 12 12"><rect x="2.5" y="2.5" width="7" height="7" /></svg>';
-});
-// cerrar la ventana con sesiones trabajando: main pregunta antes
-vx.on('win:confirm-close', async (n) => {
-  const ok = await openDialog({
-    title: 'Cerrar Vectrix Console',
-    body: `Hay ${n} ${n === 1 ? 'sesión trabajando' : 'sesiones trabajando'}. Si cerrás se corta lo que están haciendo ahora; las conversaciones quedan guardadas y se reabren al volver.`,
-    ok: 'Cerrar igual',
-    danger: true,
-  });
-  if (ok) vx.win.closeConfirmed();
 });
 window.addEventListener('focus', () => {
   windowFocused = true;

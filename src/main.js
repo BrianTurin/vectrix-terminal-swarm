@@ -582,16 +582,6 @@ ipcMain.on('notify', (_e, id, title, body) => {
   n.show();
 });
 
-// Cerrar la ventana corta el turno de las sesiones que están trabajando (la conversación queda, lo que
-// estaban haciendo no): si hay alguna, primero se pregunta. El renderer avisa cuántas hay.
-let busyCount = 0;
-let closeConfirmed = false;
-ipcMain.on('ui:busy', (_e, n) => (busyCount = Number(n) || 0));
-ipcMain.on('win:close-confirmed', () => {
-  closeConfirmed = true;
-  win?.close();
-});
-
 ipcMain.on('win:minimize', () => win?.minimize());
 ipcMain.on('win:maximize', () => win && (win.isMaximized() ? win.unmaximize() : win.maximize()));
 ipcMain.on('win:close', () => win?.close());

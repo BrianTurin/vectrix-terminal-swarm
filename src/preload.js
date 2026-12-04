@@ -34,16 +34,14 @@ contextBridge.exposeInMainWorld('vx', {
       return '';
     }
   },
-  setBusy: (n) => ipcRenderer.send('ui:busy', n),
   win: {
     minimize: () => ipcRenderer.send('win:minimize'),
     maximize: () => ipcRenderer.send('win:maximize'),
     close: () => ipcRenderer.send('win:close'),
-    closeConfirmed: () => ipcRenderer.send('win:close-confirmed'),
   },
   home: ipcRenderer.sendSync('home'),
   on: (channel, fn) => {
-    const allowed = ['pty:data', 'pty:exit', 'session:focus', 'sessions:meta', 'win:state', 'win:confirm-close', 'taller:state', 'taller:ship', 'taller:ship-done', 'update:available', 'update:progress', 'gpu:gone'];
+    const allowed = ['pty:data', 'pty:exit', 'session:focus', 'sessions:meta', 'win:state', 'taller:state', 'taller:ship', 'taller:ship-done', 'update:available', 'update:progress', 'gpu:gone'];
     if (!allowed.includes(channel)) return;
     ipcRenderer.on(channel, (_e, ...args) => fn(...args));
   },
