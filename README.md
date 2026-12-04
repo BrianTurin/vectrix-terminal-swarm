@@ -19,7 +19,7 @@ App de escritorio (Electron + xterm.js + node-pty) con un listado de sesiones de
 - **Rama git** de cada sesión (soporta worktrees).
 - **Carpetas sugeridas**: detecta repos y worktrees en `~/repositories`.
 - **Imágenes de Claude Code**: cada `[Image #N]` muestra la imagen al pasar el mouse y la amplía con un clic (Claude Code sólo escribe el texto; la consola lee la imagen de su carpeta temporal).
-- **Terminal completa**: render por GPU (WebGL), ancho correcto de símbolos y emojis (Unicode 11), links OSC 8, copiado OSC 52 e imágenes sixel/iTerm.
+- **Terminal completa**: render sin GPU por defecto (el WebGL colgaba la GPU AMD de la PC; se prende desde *Ir a…*; si se pierde la GPU, las terminales se redibujan solas), ancho correcto de símbolos y emojis (Unicode 11), links OSC 8, copiado OSC 52 e imágenes sixel/iTerm.
 - **Buscar en la terminal** con `Ctrl+Shift+F`.
 - **Tamaño de letra** con `Ctrl` `+` / `−` / `0`, **soltar archivos** sobre la terminal escribe su ruta y el **click derecho** abre copiar / pegar / buscar.
 - **Ir a…** (`Ctrl+Shift+P`): buscador de sesiones y acciones. Desde ahí también:
@@ -79,6 +79,7 @@ Si la instalaste con `git clone`, la consola revisa al arrancar (y cada 6 h) si 
 | `Ctrl` `+` / `−` / `0` | Letra más grande / más chica / normal |
 | `Ctrl+Shift+B` | Mostrar u ocultar el panel de sesiones |
 | `Ctrl+Shift+D` | Vista dividida: abrir / cerrar |
+| `Ctrl+Shift+R` | Redibujar la terminal (se hace solo si la GPU se cuelga y Chromium la reinicia) |
 
 La lista completa está en la consola: **atajos**, abajo del panel de sesiones.
 

@@ -320,6 +320,10 @@ function makeTerm(s) {
 // quedan afuera usan el render DOM hasta que se vuelve a entrar; medido: el render DOM oculto gasta
 // más si la salida hace scroll, por eso el tope es alto y no "sólo la activa".
 // Si el contexto se pierde, xterm vuelve solo al render DOM y se reintenta al volver a entrar.
+// APAGADO por defecto: en esta PC (Radeon 680M, Mesa 25.2, kernel 7.0) el WebGL de las terminales
+// colgaba la GPU ("ring gfx timeout" + "GPU reset" con el proceso de GPU de la consola como culpable):
+// 0 cuelgues en los arranques anteriores, 11 desde que se prendió el 03/12. Se prende desde Ir a….
+let glOn = prefs.get('webgl', false);
 const GL_MAX = 12;
 let glLru = []; // la más reciente al final
 function dropGl(s) {
@@ -331,7 +335,7 @@ function dropGl(s) {
   } catch {}
 }
 function ensureGl(s) {
-  if (!s.term) return;
+  if (!s.term || !glOn) return;
   glLru = glLru.filter((x) => x !== s);
   if (!s.gl) {
     try {
@@ -344,6 +348,42 @@ function ensureGl(s) {
   if (s.gl) glLru.push(s);
   while (glLru.length > GL_MAX) dropGl(glLru[0]);
 }
+
+// Repintado completo. Cuando la GPU se cuelga (amdgpu "ring gfx timeout" + "GPU reset", visto en esta
+// PC varias veces por día) Chromium reinicia su proceso de GPU y los contextos WebGL de xterm quedan
+// con el atlas de letras vacío: la terminal muestra unas pocas letras sueltas sobre negro. xterm sólo
+// reconstruye la terminal que recibió el evento y comparte el atlas entre todas, así que se tiran los
+// contextos de TODAS, se borra el atlas y se vuelven a crear sólo para las que se ven.
+// Lo dispara: pérdida de contexto en cualquier canvas, la caída del proceso de GPU (main) o Ctrl+Shift+R.
+let repaintTimer = null;
+function repaintAll(manual = false) {
+  clearTimeout(repaintTimer);
+  repaintTimer = null;
+  for (const s of S.values()) if (s.gl) dropGl(s);
+  for (const s of S.values()) {
+    if (!s.term) continue;
+    try {
+      s.term.clearTextureAtlas();
+    } catch {}
+  }
+  for (const id of panes || [activeId]) {
+    const s = S.get(id);
+    if (s?.term) ensureGl(s);
+  }
+  for (const s of S.values()) s.term?.refresh(0, s.term.rows - 1);
+  fitActive();
+  placeShown();
+  if (manual) toast('Terminal redibujada', 1100);
+}
+// la GPU tarda en volver después del reset: se espera a que se calme (varios eventos seguidos = uno)
+function repaintSoon(ms = 1500) {
+  clearTimeout(repaintTimer);
+  repaintTimer = setTimeout(() => repaintAll(), ms);
+}
+// webglcontextlost/restored no burbujean, pero la fase de captura en document los ve igual
+document.addEventListener('webglcontextlost', () => repaintSoon(), true);
+document.addEventListener('webglcontextrestored', () => repaintSoon(300), true);
+vx.on('gpu:gone', () => repaintSoon());
 
 function setFontSize(px) {
   fontSize = Math.min(24, Math.max(9, Math.round(px * 2) / 2));
@@ -1335,7 +1375,7 @@ const zoomKey = (e) => {
   return 0;
 };
 function isAppShortcut(e) {
-  if (e.ctrlKey && e.shiftKey && ['KeyT', 'KeyW', 'KeyF', 'KeyA', 'KeyB', 'KeyP', 'KeyD'].includes(e.code)) return true;
+  if (e.ctrlKey && e.shiftKey && ['KeyT', 'KeyW', 'KeyF', 'KeyA', 'KeyB', 'KeyP', 'KeyD', 'KeyR'].includes(e.code)) return true;
   if (zoomKey(e)) return true;
   if (e.ctrlKey && (e.key === 'Tab' || e.key === 'PageUp' || e.key === 'PageDown')) return true;
   if (e.altKey && !e.ctrlKey && /^Digit[1-9]$/.test(e.code)) return true;
@@ -1364,6 +1404,7 @@ window.addEventListener(
     else if (e.ctrlKey && e.shiftKey && e.code === 'KeyB') toggleSidebar();
     else if (e.ctrlKey && e.shiftKey && e.code === 'KeyP') openPalette();
     else if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') toggleSplit();
+    else if (e.ctrlKey && e.shiftKey && e.code === 'KeyR') repaintAll(true);
     else if (e.ctrlKey && e.shiftKey && e.code === 'KeyF') openSearch();
     else if (e.ctrlKey && e.shiftKey && e.code === 'KeyW') activeId && closeOrRemove(activeId);
     else if (e.ctrlKey && (e.key === 'Tab' || e.key === 'PageUp' || e.key === 'PageDown'))
@@ -1423,6 +1464,15 @@ function paletteItems() {
         const on = !prefs.get('lazyResume', false);
         prefs.set('lazyResume', on);
         toast(on ? 'Al abrir la consola sólo arranca la sesión activa; las demás quedan en pausa hasta que entrás' : 'Al abrir la consola se reanudan todas las sesiones', 4200);
+      },
+    },
+    {
+      name: glOn ? 'Dibujar las terminales sin GPU (recomendado: la GPU se colgaba)' : 'Dibujar las terminales con GPU (WebGL; colgaba la GPU en esta PC)',
+      run: () => {
+        glOn = !glOn;
+        prefs.set('webgl', glOn);
+        repaintAll();
+        toast(glOn ? 'Terminales con GPU (WebGL). Si la pantalla se rompe o se congela, volvé a apagarlo' : 'Terminales sin GPU', 4200);
       },
     },
     { name: 'Ver atajos', run: showShortcuts },
@@ -1649,6 +1699,7 @@ const SHORTCUTS = [
   ['Ventana'],
   ['Ctrl ⇧ B', 'Mostrar u ocultar el panel de sesiones'],
   ['Ctrl ⇧ D', 'Vista dividida: dos sesiones lado a lado (o click derecho → Abrir al lado)'],
+  ['Ctrl ⇧ R', 'Redibujar la terminal (si se ve rota después de un cuelgue de la GPU)'],
   ['~Click derecho', 'Menú de la sesión o de la terminal'],
 ];
 function showShortcuts() {

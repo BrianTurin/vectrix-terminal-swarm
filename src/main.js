@@ -619,6 +619,10 @@ app.setName('Vectrix Console');
 if (process.env.VX_DATA) app.setPath('userData', process.env.VX_DATA);
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
+// la GPU se colgó y Chromium reinició su proceso: el renderer redibuja las terminales (ver repaintAll)
+app.on('child-process-gone', (_e, d) => {
+  if (d.type === 'GPU') send('gpu:gone', d.reason);
+});
 app.on('second-instance', () => {
   if (win) {
     if (win.isMinimized()) win.restore();

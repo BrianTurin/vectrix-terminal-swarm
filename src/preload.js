@@ -43,7 +43,7 @@ contextBridge.exposeInMainWorld('vx', {
   },
   home: ipcRenderer.sendSync('home'),
   on: (channel, fn) => {
-    const allowed = ['pty:data', 'pty:exit', 'session:focus', 'sessions:meta', 'win:state', 'win:confirm-close', 'taller:state', 'taller:ship', 'taller:ship-done', 'update:available', 'update:progress'];
+    const allowed = ['pty:data', 'pty:exit', 'session:focus', 'sessions:meta', 'win:state', 'win:confirm-close', 'taller:state', 'taller:ship', 'taller:ship-done', 'update:available', 'update:progress', 'gpu:gone'];
     if (!allowed.includes(channel)) return;
     ipcRenderer.on(channel, (_e, ...args) => fn(...args));
   },
