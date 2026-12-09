@@ -274,6 +274,15 @@ function makeTerm(s) {
   });
 
   term.attachCustomKeyEventHandler((e) => {
+    // Shift+Enter => salto de línea en Claude Code. Cortar también el keypress: si no, xterm manda además
+    // el '\r' del keypress y el mensaje se envía.
+    if (e.shiftKey && !e.ctrlKey && !e.altKey && e.key === 'Enter') {
+      if (e.type === 'keydown') {
+        e.preventDefault();
+        vx.write(s.meta.id, '\x1b\r');
+      }
+      return false;
+    }
     if (e.type !== 'keydown') return true;
     if (e.ctrlKey && e.shiftKey && e.code === 'KeyC') {
       e.preventDefault();
@@ -286,11 +295,6 @@ function makeTerm(s) {
       // formato") sobre el textarea de xterm, que lo vuelve a mandar a la terminal
       e.preventDefault();
       navigator.clipboard.readText().then((t) => t && term.paste(t));
-      return false;
-    }
-    // Shift+Enter => salto de línea en Claude Code
-    if (e.shiftKey && !e.ctrlKey && !e.altKey && e.key === 'Enter') {
-      vx.write(s.meta.id, '\x1b\r');
       return false;
     }
     if (isAppShortcut(e)) return false;
