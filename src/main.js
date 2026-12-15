@@ -592,6 +592,46 @@ ipcMain.on('open-path', (_e, p) => {
   } catch {}
 });
 
+// rutas de archivos escritas en la terminal ("/home/…/Grabación 14-27.mp4", "~/x"): devuelve las que existen,
+// con espacios incluidos (se prueba del final hacia atrás por cada espacio). Clic → carpeta con el archivo marcado.
+const PATH_TRAIL = /[.,;:)\]}'"`»]+$|:\d+(?::\d+)?$/;
+function expandHome(p) {
+  return p.startsWith('~/') ? path.join(HOME, p.slice(2)) : p;
+}
+ipcMain.handle('paths:find', (_e, text) => {
+  const out = [];
+  if (typeof text !== 'string' || text.length > 4000) return out;
+  const re = /(?<=^|[\s'"`(\[«])(?:~\/|\/)(?=[^\s/])/g;
+  let m;
+  while ((m = re.exec(text))) {
+    const start = m.index;
+    const ends = [];
+    for (let i = start; i <= text.length && ends.length < 12; i++) if (i === text.length || text[i] === ' ') ends.push(i);
+    for (const end of ends.reverse()) {
+      let raw = text.slice(start, end);
+      for (let k = 0; k < 3 && PATH_TRAIL.test(raw); k++) raw = raw.replace(PATH_TRAIL, '');
+      if (raw.length < 3 || raw.length > 1024) continue;
+      const abs = expandHome(raw);
+      try {
+        fs.statSync(abs);
+      } catch {
+        continue;
+      }
+      out.push({ start, end: start + raw.length, path: abs });
+      re.lastIndex = start + raw.length;
+      break;
+    }
+  }
+  return out;
+});
+ipcMain.on('path:reveal', (_e, p) => {
+  try {
+    if (typeof p !== 'string' || !path.isAbsolute(p)) return;
+    if (fs.statSync(p).isDirectory()) shell.openPath(p);
+    else shell.showItemInFolder(p);
+  } catch {}
+});
+
 // cerrar una sesión abierta en otra terminal (SIGTERM; la conversación queda guardada)
 ipcMain.handle('taller:kill', (_e, id) => {
   const p = (taller?.state() || []).find((x) => x.id === id);

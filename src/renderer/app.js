@@ -236,6 +236,7 @@ function makeTerm(s) {
   term.loadAddon(search);
   term.open(el);
   registerImageLinks(term, s);
+  registerPathLinks(term);
 
   term.onData((d) => {
     // tecla "de verdad" (Enter, Esc, texto): contesta un pedido de permiso. Los reportes automáticos
@@ -507,6 +508,44 @@ function registerImageLinks(term, s) {
         });
       }
       cb(out.length ? out : undefined);
+    },
+  });
+}
+
+// Rutas de archivos/carpetas que existen (absolutas o ~/…, con espacios): clic → abre la carpeta con el
+// archivo marcado (o la carpeta misma). La existencia la resuelve main; se cachea por texto de línea.
+const pathCache = new Map(); // texto de la línea -> Promise<[{start,end,path}]>
+function findPathsCached(text) {
+  let p = pathCache.get(text);
+  if (!p) {
+    if (pathCache.size > 400) pathCache.clear();
+    p = vx.findPaths(text).catch(() => []);
+    pathCache.set(text, p);
+    setTimeout(() => pathCache.get(text) === p && pathCache.delete(text), 20000); // el archivo pudo aparecer
+  }
+  return p;
+}
+function registerPathLinks(term) {
+  term.registerLinkProvider({
+    provideLinks(y, cb) {
+      const line = term.buffer.active.getLine(y - 1);
+      if (!line) return cb(undefined);
+      const { text, cols } = lineCells(line);
+      if (!/(?:^|[\s'"`(\[«])~?\/[^\s/]/.test(text)) return cb(undefined);
+      findPathsCached(text).then((found) => {
+        if (!found.length) return cb(undefined);
+        cb(found.map((f) => ({
+          range: { start: { x: cols[f.start] + 1, y }, end: { x: cols[f.end - 1] + 1, y } },
+          text: text.slice(f.start, f.end),
+          decorations: { underline: true, pointerCursor: true },
+          hover: () => (term.element.title = 'clic: abrir la carpeta'),
+          leave: () => term.element.removeAttribute('title'),
+          activate: () => {
+            term.element.removeAttribute('title');
+            vx.revealPath(f.path);
+          },
+        })));
+      });
     },
   });
 }

@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld('vx', {
   notify: (id, title, body) => ipcRenderer.send('notify', id, title, body),
   openExternal: (url) => ipcRenderer.send('open-external', url),
   openPath: (p) => ipcRenderer.send('open-path', p),
+  findPaths: (text) => ipcRenderer.invoke('paths:find', text),
+  revealPath: (p) => ipcRenderer.send('path:reveal', p),
   claudeImage: (sid, cwd, n) => ipcRenderer.invoke('claude:image', sid, cwd, n),
   killExternal: (id) => ipcRenderer.invoke('taller:kill', id),
   history: () => ipcRenderer.invoke('claude:history'),
