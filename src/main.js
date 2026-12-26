@@ -4,7 +4,7 @@ const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
 const net = require('net');
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 
 const HOME = os.homedir();
 const STORE = () => path.join(app.getPath('userData'), 'sessions.json');
@@ -536,6 +536,23 @@ ipcMain.handle('taller:adopt', async (_e, id, size) => {
   const out = await attachOrStart(meta, size);
   scheduleSave();
   return { meta: out };
+});
+// Tablero de la fábrica: `vx tablero` cruza Jira, GitLab, los worktrees y las sesiones. Tarda unos segundos y
+// hace red, así que si ya hay una lectura en curso se comparte.
+let tableroEnCurso = null;
+ipcMain.handle('fabrica:tablero', () => {
+  const bin = process.env.VX_BIN || path.join(os.homedir(), '.local', 'bin', 'vx');
+  tableroEnCurso ||= new Promise((resolve) => {
+    execFile(bin, ['tablero', '--json'], { timeout: 120000, maxBuffer: 32 << 20 }, (err, out, stderr) => {
+      try {
+        resolve(JSON.parse(out));
+      } catch {
+        const viejo = /invalid choice/.test(stderr || '');
+        resolve({ error: viejo ? 'Este vx todavía no trae el tablero: actualizá el checkout de vectrix-claude.' : String(stderr || err?.message || 'vx no respondió').trim().slice(-300) });
+      }
+    });
+  }).finally(() => (tableroEnCurso = null));
+  return tableroEnCurso;
 });
 ipcMain.handle('ui:get-active', () => activeId);
 ipcMain.on('ui:set-active', (_e, id) => {

@@ -782,6 +782,8 @@ let taller3d = null;
 function setView(v) {
   document.querySelectorAll('.view-tab').forEach((b) => b.classList.toggle('on', b.dataset.view === v));
   document.body.classList.toggle('view-taller', v === 'taller');
+  document.body.classList.toggle('view-fabrica', v === 'fabrica');
+  window.vxFabrica.show(v === 'fabrica');
   if (v === 'taller') {
     taller3d ||= import('./taller3d.js').catch((e) => {
       taller3d = null;
@@ -792,7 +794,7 @@ function setView(v) {
     taller3d?.then((m) => m?.show(false));
     requestAnimationFrame(() => {
       fitActive();
-      if (!document.body.classList.contains('ext-on')) S.get(activeId)?.term?.focus();
+      if (v === 'sesiones' && !document.body.classList.contains('ext-on')) S.get(activeId)?.term?.focus();
     });
   }
 }
@@ -948,7 +950,7 @@ function closeOrRemove(id) {
 function select(id, { reveal = true } = {}) {
   if (!S.has(id)) return;
   if (reveal) {
-    if (document.body.classList.contains('view-taller')) setView('sesiones');
+    if (document.body.matches('.view-taller, .view-fabrica')) setView('sesiones');
     window.vxExt?.close();
   }
   if (!sbar.hidden && activeId !== id) closeSearch();
@@ -1486,6 +1488,7 @@ function paletteItems() {
     ...([...S.values()].some(needsYou) ? [{ name: 'Ir a la próxima que te espera', key: 'Ctrl ⇧ A', run: nextAttention }] : []),
     { name: panes ? 'Cerrar la vista dividida' : 'Dividir la vista: dos sesiones lado a lado', key: 'Ctrl ⇧ D', run: () => toggleSplit() },
     { name: inTaller ? 'Vista Sesiones' : 'Vista Agentes (3D)', run: () => setView(inTaller ? 'sesiones' : 'taller') },
+    { name: 'Vista Fábrica (qué falta y a quién le toca)', run: () => setView('fabrica') },
     { name: 'Buscar en la terminal', key: 'Ctrl ⇧ F', run: openSearch },
     { name: 'Mostrar u ocultar el panel de sesiones', key: 'Ctrl ⇧ B', run: () => toggleSidebar() },
     { name: 'Letra normal', key: 'Ctrl 0', run: () => setFontSize(FONT_DEFAULT) },
@@ -1968,7 +1971,7 @@ document.addEventListener('click', (e) => {
   }
 
   function open(id, agentId = '') {
-    if (document.body.classList.contains('view-taller')) setView('sesiones');
+    if (document.body.matches('.view-taller, .view-fabrica')) setView('sesiones');
     if (!sbar.hidden) closeSearch();
     current = id;
     currentAgent = agentId;

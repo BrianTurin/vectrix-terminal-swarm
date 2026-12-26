@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('vx', {
   resize: (id, cols, rows) => ipcRenderer.send('pty:resize', id, cols, rows),
   updateLatest: () => ipcRenderer.invoke('update:latest'),
   updateApply: () => ipcRenderer.invoke('update:apply'),
+  tablero: () => ipcRenderer.invoke('fabrica:tablero'),
   tallerState: () => ipcRenderer.invoke('taller:get'),
   transcript: (id, agentId) => ipcRenderer.invoke('taller:transcript', id, agentId),
   adopt: (id, size) => ipcRenderer.invoke('taller:adopt', id, size),

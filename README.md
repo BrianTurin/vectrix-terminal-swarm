@@ -50,6 +50,10 @@ El script instala dependencias, compila `node-pty` para Electron y crea el acces
 
 Para correrla sin instalar accesos: `npm install && npm start`.
 
+### Fábrica: qué falta y a quién le toca
+
+La vista Fábrica agrupa los tickets VX abiertos en cuatro columnas (te toca a vos, le toca a Claude, listos para tomar, falta definir) con el comando que sigue para copiar. Lee de `vx tablero --json` (necesita un `vx` con ese comando en `~/.local/bin`, o la ruta en `VX_BIN`) y se actualiza cada minuto sólo mientras está abierta.
+
 ### Agentes: actividad en vivo
 
 La vista Agentes ve todas las sesiones de Claude Code de la PC (`~/.claude/sessions`). Para que además sepa qué herramienta usa cada una, instalá los hooks globales (hace backup de `~/.claude/settings.json` y no pisa tus hooks):

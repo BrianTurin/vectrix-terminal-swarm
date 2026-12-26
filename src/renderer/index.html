@@ -29,6 +29,7 @@
       <nav class="views">
         <button class="view-tab on" data-view="sesiones">Sesiones</button>
         <button class="view-tab" data-view="taller">Agentes</button>
+        <button class="view-tab" data-view="fabrica">Fábrica</button>
       </nav>
       <div class="titlebar-stats" id="stats"></div>
       <div class="win-controls">
@@ -93,6 +94,8 @@
           <div class="taller-tip" hidden></div>
         </div>
 
+        <section class="fabrica" id="fabrica" aria-label="Fábrica" hidden></section>
+
         <div class="empty" id="empty" hidden>
           <div class="empty-logo"><span class="isologo xl"></span></div>
           <h1>Sin sesiones activas</h1>
@@ -154,6 +157,7 @@
     <script src="../../node_modules/@xterm/addon-image/lib/addon-image.js"></script>
     <script src="intro.js"></script>
     <script src="swarm.js"></script>
+    <script src="fabrica.js"></script>
     <script src="app.js"></script>
   </body>
 </html>
