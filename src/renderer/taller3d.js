@@ -39,7 +39,7 @@ scene.environmentIntensity = 0.55;
 scene.fog = new THREE.Fog(0x0a1220, 80, 190);
 
 const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 400);
-const HOME = { target: new THREE.Vector3(0, 0, 0.5), pos: new THREE.Vector3(0, 30, 33) };
+const HOME = { target: new THREE.Vector3(0, 0, 0.5), pos: new THREE.Vector3(0, 32.5, 35.5) };
 camera.position.copy(HOME.pos);
 
 const labels = new CSS2DRenderer();
@@ -171,7 +171,17 @@ const ground = mesh(new THREE.PlaneGeometry(300, 300), M.grass, 0, -0.02, 0, sce
 ground.rotation.x = -Math.PI / 2;
 ground.castShadow = false;
 
-// calle con asfalto y líneas
+// calle: dos manos al medio (norte hacia -x, sur hacia +x) y contra cada vereda una franja para
+// estacionar, con dársenas de carga frente a los edificios. Nada que circula pisa esa franja.
+const ROAD_HALF = 4.75;
+const FRONT_Z = 5.95; // frente de los edificios (termina la vereda)
+const WALK_Z = 5.35;
+const LANE_Z = 1.1;
+const PARK_Z = 3.45;
+const HEADING = { n: -1, s: 1 };
+const ROW_Z = { n: -1, s: 1 };
+// separadas 14 m: un camión entra y sale de su dársena sin tocar al de al lado
+const DOCKS = { n: [-7, 7, 21], s: [7, -7, -21] };
 const asphaltTex = canvasTex(1024, 128, (c, w, h) => {
   c.clearRect(0, 0, w, h);
   c.fillStyle = '#e8e2c8';
@@ -181,16 +191,33 @@ const asphaltTex = canvasTex(1024, 128, (c, w, h) => {
   c.fillRect(0, h - 9, w, 3);
 }, { repeat: [6, 1] });
 const roadMat = new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.9 });
-const road = mesh(new THREE.PlaneGeometry(120, 6), roadMat, 0, 0, 0, scene);
-const marks = new THREE.Mesh(new THREE.PlaneGeometry(120, 6), new THREE.MeshStandardMaterial({ map: asphaltTex, transparent: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 }));
+const road = mesh(new THREE.PlaneGeometry(120, ROAD_HALF * 2), roadMat, 0, 0, 0, scene);
+const marks = new THREE.Mesh(new THREE.PlaneGeometry(120, ROAD_HALF * 2), new THREE.MeshStandardMaterial({ map: asphaltTex, transparent: true, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 }));
 marks.rotation.x = -Math.PI / 2;
 marks.position.y = 0.005;
 marks.receiveShadow = true;
 scene.add(marks);
 road.rotation.x = -Math.PI / 2;
 road.castShadow = false;
+// dársenas de carga (amarillas) y senda peatonal entre los edificios
+{
+  const yellow = new THREE.MeshStandardMaterial({ color: 0xd9a520, roughness: 0.8 });
+  const white = new THREE.MeshStandardMaterial({ color: 0xd8d8d8, roughness: 0.8 });
+  const line = (w, d, mat, x, z) => {
+    const m = box(w, 0.01, d, mat, x, 0.012, z, scene);
+    m.castShadow = false;
+  };
+  for (const row of ['n', 's']) {
+    for (const x of DOCKS[row]) {
+      const z = ROW_Z[row];
+      line(7.6, 0.08, yellow, x, z * 2.3);
+      for (const sx of [-3.8, 3.8]) line(0.08, 2.2, yellow, x + sx, z * PARK_Z);
+    }
+  }
+  for (let z = -4; z <= 4.01; z += 0.8) line(2.2, 0.42, white, 0, z);
+}
 // veredas
-for (const z of [-3.6, 3.6]) {
+for (const z of [-WALK_Z, WALK_Z]) {
   box(120, 0.12, 1.2, M.concrete, 0, 0.06, z, scene);
   box(120, 0.14, 0.12, M.wall, 0, 0.07, z + (z < 0 ? 0.6 : -0.6), scene);
 }
@@ -199,7 +226,7 @@ for (const z of [-3.6, 3.6]) {
 const lamps = [];
 // entre edificios, para no tapar los puestos de trabajo
 for (const x of [-28, -14, 0, 14, 28]) {
-  for (const z of [-3.9, 3.9]) {
+  for (const z of [-5.7, 5.7]) {
     const pole = cyl(0.06, 0.08, 4.2, M.wallDark, x, 2.1, z, scene);
     pole.castShadow = true;
     const arm = box(0.8, 0.06, 0.06, M.wallDark, x, 4.15, z + (z < 0 ? 0.35 : -0.35), scene);
@@ -224,7 +251,7 @@ function tree(x, z, s = 1) {
 }
 for (let i = 0; i < 26; i++) {
   const side = i % 2 ? 1 : -1;
-  tree(-36 + rand() * 72, side * (15 + rand() * 6), 0.8 + rand() * 0.6);
+  tree(-36 + rand() * 72, side * (16.5 + rand() * 6), 0.8 + rand() * 0.6);
 }
 const windowsTex = canvasTex(256, 512, (c, w, h) => {
   c.fillStyle = '#10161f';
@@ -251,9 +278,9 @@ for (let i = 0; i < 40; i++) {
 // autos
 // ======================================================================================
 const carSlots = []; // { g, model, paint }: el auto procedural se reemplaza por el modelo .glb al cargar
-function makeCar(color, { glassy = true, model = null } = {}) {
+function makeCar(color, { glassy = true, model = null, paint: repaint = null } = {}) {
   const g = new THREE.Group();
-  if (model) carSlots.push({ g, model, color });
+  if (model) carSlots.push({ g, model, color, paint: repaint });
   const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.6, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.06 });
   const side = new THREE.Shape();
   side.moveTo(-2.2, 0.28);
@@ -841,8 +868,11 @@ function assemblyLine(p, x, z) {
   // cabina de pintura de la derecha. El salto del final al principio pasa con las dos tapadas.
   const bodies = [];
   for (let k = 0; k < 2; k++) {
-    const c = makeCar(0x9aa6b6, { glassy: false });
+    // Focus real recién salido de chapa, uno plata y otro blanco (el del elevador es el azul)
+    const c = makeCar(0x9aa6b6, { model: 'ford-focus', paint: { mats: ['Focus_RS_Paint'], hex: k ? '#e6e9ed' : '#9aa3ad' } });
+    c.userData.dyn = true; // se funde por dentro (bakeLocal): se mueve entero
     c.scale.setScalar(0.5);
+    c.rotation.y = Math.PI; // de trompa hacia donde avanza la cinta
     c.position.y = 0.52;
     g.add(c);
     bodies.push(c);
@@ -890,8 +920,11 @@ function assemblyLine(p, x, z) {
     box(0.15, 0.95, 0.15, M.yellow, 0, 0.47, 0, el);
     const tool = cyl(0.05, 0.02, 0.22, M.steel, 0, 1.03, 0, el);
     const tipGlow = sph(0.05, glow(0x9fdcff, 4), 0, 1.15, 0, el);
-    return { yaw, sh, el, tool, tipGlow, side: i ? -1 : 1 };
+    return { yaw, sh, el, tool, tipGlow, ax, side: i ? -1 : 1 };
   });
+  const ARM1 = 1.2; // hombro → codo
+  const ARM2 = 1.15; // codo → punta
+  const WELD_Z = 1.12; // del eje del brazo al costado del auto
   const tmp = new THREE.Vector3();
   animated.push((t, dt) => {
     const CYCLE = 6;
@@ -913,11 +946,23 @@ function assemblyLine(p, x, z) {
     }
     const welding = fr > 0.08 && fr < 0.52;
     arms.forEach((a, i) => {
-      const k = welding ? 1 : 0;
-      a.yaw.rotation.y = welding ? Math.sin(t * 1.2 + i) * 0.35 : a.yaw.rotation.y * 0.95;
-      a.sh.rotation.x += (a.side * (0.55 + k * (0.3 + Math.sin(t * 1.3 + i * 2) * 0.1)) - a.sh.rotation.x) * 0.08;
-      a.el.rotation.x += (a.side * (1.0 + k * (0.35 + Math.sin(t * 1.7 + i) * 0.15)) - a.el.rotation.x) * 0.08;
-      const weld = welding && Math.sin(t * 3 + i * 1.7) > -0.2;
+      // la punta recorre el costado del auto: el giro y los dos codos salen de dónde tiene que apoyar
+      let yaw = 0;
+      let sh = 0.1;
+      let el = 1.2;
+      if (welding) {
+        const dx = a.ax * 0.45 + Math.sin(t * 1.1 + i * 2) * 0.4 - a.ax;
+        const reach = Math.hypot(dx, WELD_Z);
+        const h = 0.2 + Math.sin(t * 1.7 + i) * 0.08;
+        const d = Math.hypot(reach, h);
+        yaw = Math.atan2(dx * a.side, WELD_Z);
+        sh = Math.atan2(reach, h) - Math.acos((ARM1 * ARM1 + d * d - ARM2 * ARM2) / (2 * ARM1 * d));
+        el = Math.PI - Math.acos((ARM1 * ARM1 + ARM2 * ARM2 - d * d) / (2 * ARM1 * ARM2));
+      }
+      a.yaw.rotation.y += (yaw - a.yaw.rotation.y) * 0.12;
+      a.sh.rotation.x += (a.side * sh - a.sh.rotation.x) * 0.12;
+      a.el.rotation.x += (a.side * el - a.el.rotation.x) * 0.12;
+      const weld = welding && fr > 0.16 && Math.sin(t * 3 + i * 1.7) > -0.2;
       a.tipGlow.visible = weld;
       if (weld && Math.random() < 0.7) {
         a.tipGlow.getWorldPosition(tmp);
@@ -939,8 +984,8 @@ function signPanel(b, g, x, y, z, w, h) {
 const buildingByKey = {};
 for (const b of BUILDINGS) {
   const north = b.row === 'n';
-  const front = north ? -4.2 : 4.2; // borde hacia la calle
-  const back = north ? -4.2 - BD : 4.2 + BD;
+  const front = north ? -FRONT_Z : FRONT_Z; // borde hacia la calle
+  const back = north ? -FRONT_Z - BD : FRONT_Z + BD;
   const dir = north ? -1 : 1; // hacia el fondo
   const cz = (front + back) / 2;
   const g = new THREE.Group();
@@ -1047,8 +1092,8 @@ for (const b of BUILDINGS) {
   else assemblyLine(g, b.cx + STATIONS.work.x, wz);
 }
 
-// autos estacionados en la calle
-[[-16, -1.6, 0xb8242b, 0], [12, 1.6, 0xe9edf3, Math.PI], [24, -1.6, 0x24364f, 0], [-26, 1.6, 0x6d7785, Math.PI]].forEach(([x, z, c, r], i) => {
+// autos estacionados contra la vereda, pasando las dársenas
+[[-19.2, -3.6, 0xb8242b, 0], [19.2, 3.6, 0xe9edf3, Math.PI], [-25, -3.6, 0x24364f, 0], [25, 3.6, 0x6d7785, Math.PI]].forEach(([x, z, c, r], i) => {
   const car = makeCar(c, { model: ['chevrolet-astra', 'renault-duster', 'ford-focus', 'chevrolet-astra'][i] });
   car.position.set(x, 0, z);
   car.rotation.y = r;
@@ -1345,7 +1390,7 @@ function applyPose(v, dt) {
 // lógica de agentes
 // ======================================================================================
 const agents = new Map();
-const SIDEWALK = { n: -3.6, s: 3.6 };
+const SIDEWALK = { n: -WALK_Z, s: WALK_Z };
 const SPAWN_X = -26;
 const EXIT_X = 36;
 
@@ -1420,6 +1465,7 @@ function update(list, instant = false) {
       };
       const b = buildingByKey[buildingFor(a)];
       v.root.position.set(SPAWN_X - Math.random() * 4, 0.06, SIDEWALK[b.row]);
+      v.root.userData.dyn = true; // si entra antes de bakeStatic, no se funde con el piso
       scene.add(v.root);
       v.label = makeLabel(v);
       agents.set(a.id, v);
@@ -1448,7 +1494,7 @@ function routeTo(v, b, tx, tz) {
   const p = v.root.position;
   const route = [];
   const cur = v.building ? buildingByKey[v.building] : null;
-  const inside = cur && Math.abs(p.z) > 4.2;
+  const inside = cur && Math.abs(p.z) > FRONT_Z;
   if (inside && cur === b) {
     const aisle = b.back - b.dir * AISLE_D;
     v.route = [[p.x, aisle], [tx, aisle], [tx, tz]];
@@ -1460,7 +1506,8 @@ function routeTo(v, b, tx, tz) {
     const fromRow = cur && inside ? cur.row : Math.abs(p.z - SIDEWALK.n) < Math.abs(p.z - SIDEWALK.s) ? 'n' : 's';
     if (b && fromRow !== b.row) {
       const x = route.length ? route[route.length - 1][0] : p.x;
-      route.push([x, SIDEWALK[fromRow]], [x + 1.5, SIDEWALK[b.row]]);
+      // se cruza sólo por la senda peatonal
+      route.push([x, SIDEWALK[fromRow]], [0, SIDEWALK[fromRow]], [0, SIDEWALK[b.row]]);
     }
     if (b) route.push([tx, SIDEWALK[b.row]]);
   }
@@ -1534,13 +1581,16 @@ function tickAgent(v, t, dt, now) {
   const p = v.root.position;
   const a = v.data;
   v.moving = false;
+  v.waitCross = false;
   if (v.route.length) {
     const [rx, rz] = v.route[0];
     const dx = rx - p.x;
     const dz = rz - p.z;
     const d = Math.hypot(dx, dz);
-    const sp = (Math.abs(p.z) < 4.3 ? 2.6 : 1.4) * dt;
-    if (d <= sp) {
+    const sp = (Math.abs(p.z) < FRONT_Z + 0.1 ? 2.6 : 1.4) * dt;
+    if (Math.abs(p.z) >= ROAD_HALF && rz * p.z < 0 && truckNear(p.x)) {
+      v.waitCross = true; // espera en la vereda a que pase el camión
+    } else if (d <= sp) {
       p.x = rx;
       p.z = rz;
       v.route.shift();
@@ -1583,7 +1633,7 @@ function tickAgent(v, t, dt, now) {
 
   const idleFor = now - (a.updatedAt || now);
   const sleeping = !v.moving && v.station === 'bench' && v.seated && a.status !== 'busy' && idleFor > 10 * 60000;
-  const st = v.moving || v.exiting ? 'walk' : sleeping ? 'sleep' : v.station;
+  const st = v.waitCross ? 'load' : v.moving || v.exiting ? 'walk' : sleeping ? 'sleep' : v.station;
   v.target = poseFor(v, st, t, a);
   applyPose(v, dt);
   v.rig.wrench.visible = st === 'work';
@@ -1612,6 +1662,7 @@ function tickAgent(v, t, dt, now) {
     const m = makeMiniVex();
     m.g.position.set(p.x, 2.6, p.z);
     m.g.scale.setScalar(0.001);
+    m.g.userData.dyn = true;
     scene.add(m.g);
     v.drones.push(m);
     live.push(m);
@@ -1683,8 +1734,7 @@ const SHIP_KIND = {
   push: { label: 'PUSH', color: 0x2f6fd6, css: '#2f6fd6' },
 };
 const ships = new Map(); // sessionId → despacho
-const LANE = { n: -1.5, s: 1.5 };
-const CURB = { n: -3.15, s: 3.15 };
+const CURB = { n: -5.15, s: 5.15 };
 const BOX = 0.5;
 const MAX_BOXES = 7 * 3 * 2;
 const cargoMat = M.cardboard;
@@ -1761,6 +1811,71 @@ function setBoxes(sh, n) {
   }
 }
 
+// dársena libre más cercana al edificio. Sigue ocupada hasta que el camión que sale termina la maniobra.
+function takeDock(sh) {
+  const taken = [...ships.values()].filter((o) => o !== sh && o.row === sh.row && o.dock !== null && o.u < o.dock + 12).map((o) => o.dock);
+  const free = DOCKS[sh.row].filter((x) => !taken.includes(x * sh.dir)).sort((p, q) => Math.abs(p - sh.b.cx) - Math.abs(q - sh.b.cx));
+  if (!free.length) return;
+  sh.dock = free[0] * sh.dir;
+  // el que ya esperaba con una caja va a la dársena que tocó
+  const v = agents.get(sh.id);
+  if (v && v.station === 'load' && v.loadLeg === 'drop') loadLeg(v, sh);
+}
+const smooth = (k) => {
+  k = Math.min(1, Math.max(0, k));
+  return k * k * (3 - 2 * k);
+};
+// recorrido: por el carril, entra a la dársena antes de llegar y vuelve al carril al salir
+const AXLE_F = 2.5;
+const AXLE_R = 1.9;
+const TURN = 6;
+function pathZ(sh, u) {
+  if (sh.dock === null) return LANE_Z;
+  const inn = smooth((u - (sh.dock - AXLE_R - TURN)) / TURN);
+  const out = smooth((u - (sh.dock + AXLE_F)) / TURN);
+  return LANE_Z + (PARK_Z - LANE_Z) * inn * (1 - out);
+}
+// los dos ejes van sobre el recorrido: el camión dobla sin barrer la vereda con la cola
+function placeTruck(sh) {
+  const side = ROW_Z[sh.row];
+  const zf = pathZ(sh, sh.u + AXLE_F) * side;
+  const zr = pathZ(sh, sh.u - AXLE_R) * side;
+  sh.g.position.set(sh.u * sh.dir, 0, zr + ((zf - zr) * AXLE_R) / (AXLE_F + AXLE_R));
+  sh.g.rotation.y = Math.atan2(zr - zf, (AXLE_F + AXLE_R) * sh.dir);
+}
+const TRUCK_HALF = 3.45;
+// velocidad máxima para no tocar al camión de adelante ni a un robot que está cruzando
+function clearSpeed(sh) {
+  let gap = Infinity;
+  for (const o of ships.values()) {
+    if (o !== sh && o.row === sh.row && o.state !== 'park' && !(o.state === 'leave' && !o.out) && o.u > sh.u) gap = Math.min(gap, o.u - sh.u - TRUCK_HALF * 2 - 1);
+  }
+  for (const v of agents.values()) {
+    const p = v.root.position;
+    const du = p.x * sh.dir - sh.u;
+    if (Math.abs(p.z) < ROAD_HALF && du > TRUCK_HALF) gap = Math.min(gap, du - TRUCK_HALF - 1.6);
+  }
+  return Math.max(0, gap * 1.5);
+}
+// ¿viene alguien por el carril? El que sale de la dársena cede el paso
+function laneBusy(sh) {
+  for (const o of ships.values()) {
+    if (o === sh || o.row !== sh.row || o.state === 'park' || (o.state === 'leave' && !o.out)) continue;
+    if (o.state === 'arrive' && (o.dock === null || o.dock < sh.u)) continue;
+    if (o.u > sh.u - 18 && o.u < sh.u + 10) return true;
+  }
+  return false;
+}
+// ¿hay un camión encima de la senda o por llegar?
+function truckNear(x) {
+  for (const o of ships.values()) {
+    if (o.state === 'park' || (o.state === 'leave' && !o.out)) continue;
+    const du = x * o.dir - o.u;
+    if (du > -TRUCK_HALF - 0.6 && du < TRUCK_HALF + 1.2 + o.v * 0.8) return true;
+  }
+  return false;
+}
+
 function shipFor(id, kind, detail) {
   const a = agents.get(id)?.data || null;
   const bKey = a ? buildingFor(a) : BUILDINGS[hash(id) % BUILDINGS.length].key;
@@ -1773,11 +1888,18 @@ function shipFor(id, kind, detail) {
     sh.done = false;
     return sh;
   }
+  // el anterior de esta sesión todavía se está yendo: sigue su salida con otra clave
+  if (sh) {
+    ships.delete(id);
+    ships.set(`${id}#${performance.now()}`, sh);
+  }
   const t = makeTruck(kind);
-  const taken = [...ships.values()].filter((o) => o.row === b.row && o.state !== 'leave').map((o) => o.parkX);
-  const parkX = [b.cx - 0.4, b.cx - 7.6, b.cx + 6.8, b.cx - 14.8].find((x) => taken.every((o) => Math.abs(o - x) > 7)) ?? b.cx - 0.4;
-  sh = { id, kind, detail, b, row: b.row, ...t, x: -48, parkX, state: 'arrive', boxes: 0, since: performance.now(), done: false, auto: 0 };
-  t.g.position.set(sh.x, 0, LANE[b.row]);
+  const u = Math.min(-48, ...[...ships.values()].filter((o) => o.row === b.row).map((o) => o.u - 9));
+  // u: avance sobre su mano (x * sentido). dock: dársena, también en u; null = todas ocupadas, espera lejos
+  sh = { id, kind, detail, b, row: b.row, dir: HEADING[b.row], ...t, u, v: 0, dock: null, state: 'arrive', boxes: 0, since: performance.now(), done: false, auto: 0 };
+  takeDock(sh);
+  placeTruck(sh);
+  t.g.userData.dyn = true;
   scene.add(t.g);
   // etiqueta sobre el camión
   const el = document.createElement('div');
@@ -1794,12 +1916,12 @@ function shipFor(id, kind, detail) {
 
 function updateShips(t, dt) {
   for (const [id, sh] of ships) {
-    const p = sh.g.position;
-    let speed = 0;
+    let want = 0;
     if (sh.state === 'arrive') {
-      speed = Math.min(13, Math.max(0.8, (sh.parkX - p.x) * 1.3));
-      p.x = Math.min(sh.parkX, p.x + speed * dt);
-      if (sh.parkX - p.x < 0.02) {
+      if (sh.dock === null) takeDock(sh);
+      if (sh.dock !== null) want = Math.min(12, Math.max(0.8, (sh.dock - sh.u) * 1.1), clearSpeed(sh));
+      if (sh.dock !== null && sh.dock - sh.u < 0.02) {
+        want = 0;
         sh.state = 'park';
         sh.parkedAt = performance.now();
         assign();
@@ -1817,20 +1939,24 @@ function updateShips(t, dt) {
       const enough = sh.boxes >= 3 || performance.now() - sh.parkedAt > 8000;
       if ((sh.done && enough) || performance.now() - sh.since > 20 * 60000) {
         sh.state = 'leave';
-        sh.leaveV = 0;
+        sh.out = false;
         assign();
       }
     } else {
-      sh.leaveV = Math.min(16, (sh.leaveV || 0) + dt * 5);
-      speed = sh.leaveV;
-      p.x += speed * dt;
-      if (p.x > 70) {
+      if (!sh.out && !laneBusy(sh)) sh.out = true;
+      if (sh.out) want = Math.min(16, clearSpeed(sh));
+      if (sh.u > 70) {
         scene.remove(sh.g);
         sh.labelEl.remove();
         ships.delete(id);
       }
     }
-    for (const w of sh.wheels) w.rotation.y -= (speed * dt) / 0.42;
+    // acelera de a poco; para frenar ya viene suavizado por la distancia
+    sh.v = Math.min(want, sh.v + dt * 5);
+    sh.u += sh.v * dt;
+    if (sh.state === 'arrive' && sh.dock !== null) sh.u = Math.min(sh.dock, sh.u);
+    placeTruck(sh);
+    for (const w of sh.wheels) w.rotation.y -= (sh.v * dt) / 0.42;
     setBoxes(sh, sh.boxes);
     for (const c of sh.cargo.children) {
       if (c.userData.pop < 1) {
@@ -1846,11 +1972,17 @@ function loadLeg(v, sh) {
   const b = buildingByKey[v.building];
   const pickX = b.cx + STATIONS.shelf.x + 0.6;
   const pickZ = b.back - b.dir * 1.7;
-  const frontZ = b.front + b.dir * 0.5;
-  const dropX = sh.g.position.x - 0.6 + ((v.seed * 7) % 1.4) - 0.7;
-  const dropZ = CURB[b.row];
-  v.route = v.loadLeg === 'pickup' ? [[v.root.position.x, frontZ], [pickX, frontZ], [pickX, pickZ]] : [[pickX, frontZ], [dropX, frontZ], [dropX, dropZ]];
-  if (v.loadLeg === 'pickup' && Math.abs(v.root.position.z) > Math.abs(b.front)) v.route.shift();
+  const walk = SIDEWALK[b.row];
+  const p = v.root.position;
+  const inside = Math.abs(p.z) > FRONT_Z;
+  if (v.loadLeg === 'pickup') {
+    v.route = inside ? [[pickX, pickZ]] : [[p.x, walk], [pickX, walk], [pickX, pickZ]];
+    return;
+  }
+  // la dársena, no dónde está ahora el camión: puede estar llegando
+  const dockX = sh.dock === null ? b.cx : sh.dock * sh.dir;
+  const dropX = dockX - 0.6 * sh.dir + ((v.seed * 7) % 1.4) - 0.7;
+  v.route = [[inside ? pickX : p.x, walk], [dropX, walk], [dropX, CURB[b.row]]];
 }
 
 // ======================================================================================
@@ -1954,7 +2086,7 @@ function loadAssets() {
   // pisos, calle y paredes con texturas reales
   const conc = pbr('concrete_floor_02', { repeat: [3, 2] });
   for (const m of floorMats) Object.assign(m, conc, { color: new THREE.Color(0xe2e5ea), roughness: 1, needsUpdate: true });
-  const asph = pbr('asphalt_02', { repeat: [30, 1.5], normal: false });
+  const asph = pbr('asphalt_02', { repeat: [30, 2.3], normal: false });
   Object.assign(roadMat, asph, { color: new THREE.Color(0x8a8e94), roughness: 1, needsUpdate: true });
   const iron = pbr('corrugated_iron_02', { repeat: [4, 1.4] });
   for (const m of wallMats) Object.assign(m, iron, { color: new THREE.Color(0xc4cad2), roughness: 0.55, metalness: 0.35, needsUpdate: true });
@@ -1965,7 +2097,7 @@ function loadAssets() {
     const pr = model(`${ASSET}cars/${slot.model}.glb`)
       .then((src) => {
         const car = normalized(src, 4.4);
-        const paint = PAINT[slot.model];
+        const paint = slot.paint || PAINT[slot.model];
         if (paint) {
           // la carrocería trae una textura blanca de base: se saca y se pinta como el garage de PartScope
           car.traverse((o) => {
@@ -2071,7 +2203,8 @@ function loadAssets() {
 
 // Fusión de lo estático: miles de piezas sueltas (cajas, postes, estantes, autos estacionados) eran
 // un draw call cada una (y otro para la sombra). Se funden por material en una malla por grupo.
-// Queda afuera lo que se mueve (userData.dyn), lo oculto y lo que se agrega después (robots, camiones).
+// Queda afuera lo que se mueve (userData.dyn, incluidos robots, mini Vex y camiones, que pueden entrar
+// antes de que termine la carga) y lo oculto.
 function floatGeometry(src) {
   const g = new THREE.BufferGeometry();
   for (const name of Object.keys(src.attributes)) {
@@ -2169,7 +2302,7 @@ function resize() {
   camera.aspect = r.width / r.height;
   // en ventanas angostas, alejar la cámara para que entre la manzana entera
   const fit = Math.max(1, 1.75 / camera.aspect);
-  HOME.pos.set(0, 30 * fit, 33 * fit);
+  HOME.pos.set(0, 32.5 * fit, 35.5 * fit);
   camera.updateProjectionMatrix();
 }
 
@@ -2403,8 +2536,17 @@ new ResizeObserver(() => visible && resize()).observe(root);
 // app.js importa este módulo recién la primera vez que se abre Agentes y lo prende/apaga con show().
 export { show };
 window.vxTaller = {
+  // avanza la simulación sin dibujar (pruebas): n pasos de dt segundos
+  step: (n, dt = 0.033) => {
+    for (let i = 0; i < n; i++) {
+      for (const v of [...agents.values()]) if (!tickAgent(v, i * dt, dt, Date.now())) removeAgent(v);
+      updateShips(i * dt, dt);
+    }
+  },
+  walkers: () => [...agents.values()].map((v) => ({ id: v.id, x: v.root.position.x, z: v.root.position.z, st: v.station, leg: v.loadLeg, route: v.route.length })),
+  shipDone: (id) => ships.has(id) && (ships.get(id).done = true),
   ship: (id, kind = 'test', detail = '') => shipFor(id, kind, detail),
-  ships: () => [...ships.values()].map((x) => ({ x: +x.g.position.x.toFixed(1), z: x.g.position.z, state: x.state, boxes: x.boxes, vis: x.g.visible, inScene: !!x.g.parent })),
+  ships: () => [...ships.values()].map((x) => ({ x: +x.g.position.x.toFixed(3), z: x.g.position.z, yaw: x.g.rotation.y, dock: x.dock, state: x.state, boxes: x.boxes, vis: x.g.visible, inScene: !!x.g.parent })),
   screen: (id) => {
     const v = agents.get(id);
     if (!v) return null;
