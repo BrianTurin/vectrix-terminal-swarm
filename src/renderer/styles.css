@@ -890,3 +890,26 @@ button.stat.ag.live { color: #1a1200; background: var(--attention); border-color
 #sb-jobs { color: var(--working); font-size: 11px; }
 #sb-jobs[hidden] { display: none; }
 #sb-jobs.warn { color: var(--attention); }
+
+/* ---------- buscar en todas, resumen del día y disco ---------- */
+.bq-item { display: block; cursor: pointer; }
+.bq-top { display: flex; align-items: baseline; gap: 12px; }
+.bq-top .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bq-when { flex: none; font: 11px var(--mono); color: var(--faint); }
+.bq-text { margin-top: 3px; font-size: 12.5px; line-height: 1.45; color: var(--muted); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.rd-body { max-height: 66vh; overflow: hidden auto; padding-right: 10px; }
+.dk-list { padding-right: 10px; }
+.rd-body, .dk-list, .bq .pal-list { scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
+.rd-body .pend-card { margin-bottom: 8px; }
+.rd-last { max-height: 76px; min-width: 0; }
+.rd-prod { padding: 4px 0 8px; }
+.rd-repo { display: flex; align-items: baseline; gap: 10px; }
+.rd-prod ul { margin: 4px 0 0; padding-left: 18px; font-size: 12.5px; line-height: 1.5; color: var(--muted); }
+.dk-row { display: flex; align-items: center; gap: 14px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+.dk-main { flex: 1; min-width: 0; }
+.dk-top { display: flex; align-items: baseline; gap: 12px; }
+.dk-row .ag-note { margin: 2px 0 0; }
+#sb-disk, #sb-jobs, #sb-day { margin-right: 14px; }
+#sb-disk { color: var(--attention); }
+#sb-disk[hidden] { display: none; }
+#sb-disk, #sb-day { font-size: 11px; }

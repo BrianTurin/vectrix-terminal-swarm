@@ -37,6 +37,18 @@ contextBridge.exposeInMainWorld('vx', {
   revealPath: (p) => ipcRenderer.send('path:reveal', p),
   claudeImage: (sid, cwd, n) => ipcRenderer.invoke('claude:image', sid, cwd, n),
   killExternal: (id) => ipcRenderer.invoke('taller:kill', id),
+  buscar: (q, n) => ipcRenderer.invoke('buscar:start', q, n),
+  buscarStop: () => ipcRenderer.invoke('buscar:stop'),
+  resumen: () => ipcRenderer.invoke('resumen:get'),
+  disco: {
+    get: () => ipcRenderer.invoke('disco:get'),
+    medir: (n) => ipcRenderer.invoke('disco:medir', n),
+    stop: () => ipcRenderer.invoke('disco:stop'),
+  },
+  celular: {
+    get: () => ipcRenderer.invoke('celular:get'),
+    set: (on) => ipcRenderer.invoke('celular:set', on),
+  },
   history: () => ipcRenderer.invoke('claude:history'),
   // ruta real de un archivo soltado sobre la terminal (File no trae la ruta con el sandbox)
   pathForFile: (file) => {
@@ -53,7 +65,7 @@ contextBridge.exposeInMainWorld('vx', {
   },
   home: ipcRenderer.sendSync('home'),
   on: (channel, fn) => {
-    const allowed = ['pty:data', 'pty:exit', 'session:focus', 'sessions:meta', 'win:state', 'taller:state', 'taller:ship', 'taller:ship-done', 'update:available', 'update:progress', 'gpu:gone', 'tablero', 'trabajos', 'agenda', 'agenda:soon', 'agenda:open'];
+    const allowed = ['pty:data', 'pty:exit', 'session:focus', 'sessions:meta', 'win:state', 'taller:state', 'taller:ship', 'taller:ship-done', 'update:available', 'update:progress', 'gpu:gone', 'tablero', 'trabajos', 'agenda', 'agenda:soon', 'agenda:open', 'buscar', 'disco:item'];
     if (!allowed.includes(channel)) return;
     ipcRenderer.on(channel, (_e, ...args) => fn(...args));
   },

@@ -6,6 +6,9 @@ const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
 const { connect } = require('./sosten');
 const { hasChildren, trabajos } = require('./procesos');
+const { UUID, listar, ficha, buscar } = require('./conversaciones');
+const { resumen } = require('./resumen');
+const disco = require('./disco');
 
 const HOME = os.homedir();
 const STORE = () => path.join(app.getPath('userData'), 'sessions.json');
@@ -84,7 +87,9 @@ const connectHolder = (id, timeoutMs) => connect(sockPath(id), timeoutMs);
 
 function startHolder(meta, cols, rows) {
   const resume = conversationExists(meta.claudeSessionId, meta.cwd);
-  const args = resume ? `--resume ${q(meta.claudeSessionId)}` : `--session-id ${q(meta.claudeSessionId)}`;
+  const args =
+    (resume ? `--resume ${q(meta.claudeSessionId)}` : `--session-id ${q(meta.claudeSessionId)}`) +
+    (conCelular() ? ` --remote-control ${q((meta.title || meta.name || 'consola').replace(/^-+/, '').slice(0, 60) || 'consola')}` : '');
   fs.mkdirSync(SOCK_DIR, { recursive: true, mode: 0o700 });
   const child = spawn(process.execPath, [path.join(__dirname, 'holder.js')], {
     detached: true, // su propio grupo de procesos: cerrar la consola no lo arrastra
@@ -242,89 +247,57 @@ ipcMain.handle('sessions:list', () => [...sessions.values()].map(({ meta }) => p
 ipcMain.handle('sessions:buffer', (_e, id) => sessions.get(id)?.chunks?.join('') || '');
 
 // Conversaciones guardadas de Claude Code (todas las carpetas), las más recientes primero: para volver
-// a abrir una que ya no está en la lista. Sólo se lee la cola de cada archivo (título y carpeta).
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-async function readSlice(file, start, len) {
-  const fh = await fs.promises.open(file, 'r');
-  try {
-    const buf = Buffer.alloc(len);
-    const { bytesRead } = await fh.read(buf, 0, len, start);
-    return buf.toString('utf8', 0, bytesRead);
-  } finally {
-    await fh.close();
-  }
-}
+// a abrir una que ya no está en la lista.
 ipcMain.handle('claude:history', async () => {
-  const files = [];
-  let dirs = [];
-  try {
-    dirs = await fs.promises.readdir(CLAUDE_PROJECTS);
-  } catch {
-    return [];
-  }
-  for (const d of dirs) {
-    let names = [];
+  const files = (await listar(CLAUDE_PROJECTS)).slice(0, 80);
+  const out = await Promise.all(files.map((f) => ficha(f).catch(() => null)));
+  return out.filter((h) => h?.cwd).map(({ last, ...h }) => h);
+});
+
+// Buscar en todas las conversaciones: los resultados llegan por 'buscar' a medida que aparecen.
+let cortarBusqueda = null;
+ipcMain.handle('buscar:start', (_e, query, n) => {
+  cortarBusqueda?.();
+  cortarBusqueda = buscar({
+    base: CLAUDE_PROJECTS,
+    query: String(query).slice(0, 200),
+    onHits: (hits, at) => send('buscar', n, { hits, ...at }),
+    onDone: (r) => send('buscar', n, { done: true, ...r }),
+  });
+});
+ipcMain.handle('buscar:stop', () => cortarBusqueda?.());
+
+ipcMain.handle('resumen:get', () => resumen({ projects: CLAUDE_PROJECTS, reposDir: REPOS_DIR }).catch((e) => ({ error: e.message })));
+
+// Disco: el aviso se mira cada tanto; lo que ocupa cada cosa, sólo con el panel abierto.
+let cortarMedida = null;
+const mirarDisco = () => disco.libre(HOME).then((d) => ({ ...d, low: disco.poco(d) })).catch(() => null);
+ipcMain.handle('disco:get', mirarDisco);
+ipcMain.handle('disco:medir', (_e, n) => {
+  cortarMedida?.();
+  cortarMedida = disco.medir({ home: HOME, reposDir: REPOS_DIR, onItem: (it) => send('disco:item', n, it), onDone: () => send('disco:item', n, null) });
+});
+ipcMain.handle('disco:stop', () => cortarMedida?.());
+
+// Seguir desde el celular (Remote Control de Claude Code). Apagado de fábrica: mientras está conectada, la
+// conversación se guarda en los servidores de Anthropic. Vale para las sesiones que arrancan de ahí en más.
+const CELULAR = () => path.join(app.getPath('userData'), 'celular.json');
+let celular = null;
+function conCelular() {
+  if (celular === null) {
     try {
-      names = await fs.promises.readdir(path.join(CLAUDE_PROJECTS, d));
+      celular = JSON.parse(fs.readFileSync(CELULAR(), 'utf8')).on === true;
     } catch {
-      continue;
+      celular = false;
     }
-    await Promise.all(
-      names
-        .filter((n) => n.endsWith('.jsonl') && UUID.test(n.slice(0, -6)))
-        .map(async (n) => {
-          try {
-            const file = path.join(CLAUDE_PROJECTS, d, n);
-            const st = await fs.promises.stat(file);
-            if (st.size > 600) files.push({ file, id: n.slice(0, -6), mtime: st.mtimeMs, size: st.size });
-          } catch {}
-        }),
-    );
   }
-  files.sort((a, b) => b.mtime - a.mtime);
-  const out = [];
-  for (const f of files.slice(0, 80)) {
-    try {
-      const len = Math.min(f.size, 256 * 1024);
-      const tail = await readSlice(f.file, f.size - len, len);
-      let title = '';
-      let ai = '';
-      const lines = tail.split('\n');
-      for (let i = lines.length - 1; i >= 0 && !title; i--) {
-        const l = lines[i];
-        try {
-          if (l.includes('"custom-title"')) title = JSON.parse(l).customTitle || '';
-          else if (!ai && l.includes('"ai-title"')) ai = JSON.parse(l).aiTitle || '';
-        } catch {}
-      }
-      title ||= ai;
-      let cwd = '';
-      const at = tail.lastIndexOf('"cwd":"');
-      if (at >= 0) {
-        const end = tail.indexOf('"', at + 7);
-        try {
-          cwd = JSON.parse(tail.slice(at + 6, end + 1));
-        } catch {}
-      }
-      if (!title) {
-        // sin título: el primer mensaje que escribiste
-        const head = await readSlice(f.file, 0, Math.min(f.size, 48 * 1024));
-        for (const l of head.split('\n')) {
-          if (!l.includes('"type":"user"')) continue;
-          try {
-            const c = JSON.parse(l).message?.content;
-            const t = typeof c === 'string' ? c : Array.isArray(c) ? c.filter((x) => x.type === 'text').map((x) => x.text).join(' ') : '';
-            if (t.trim() && !t.trim().startsWith('<')) {
-              title = t.trim().replace(/\s+/g, ' ').slice(0, 80);
-              break;
-            }
-          } catch {}
-        }
-      }
-      if (cwd) out.push({ id: f.id, cwd, title: title.slice(0, 80), mtime: f.mtime, size: f.size });
-    } catch {}
-  }
-  return out;
+  return celular;
+}
+ipcMain.handle('celular:get', conCelular);
+ipcMain.handle('celular:set', (_e, on) => {
+  celular = on === true;
+  fs.writeFileSync(CELULAR(), JSON.stringify({ on: celular }));
+  return celular;
 });
 
 ipcMain.handle('sessions:create', async (_e, { cwd, name, cols, rows, resumeId, title }) => {
@@ -794,6 +767,8 @@ app.on('before-quit', () => {
   quitting = true;
   taller?.stop();
   agenda?.stop();
+  cortarBusqueda?.();
+  cortarMedida?.();
   // las sesiones NO se cortan: siguen en sus sostenedores y la consola se reengancha al volver
   for (const { proc } of sessions.values()) proc?.detach?.();
 });

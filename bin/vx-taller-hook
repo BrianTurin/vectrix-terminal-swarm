@@ -30,15 +30,36 @@ def host_of(url):
     return rest.split('/', 1)[0]
 
 
+# Subida a prod de verdad, no una lectura que nombra un tag: se mira el comienzo de cada comando de la línea.
+RESTO = r'(?:(?![;&|\n]).)*'
+PROD = (r'(?:^|[;&|\n(])\s*(?:\w+=\S*\s+)*(?:'
+        r'git\s' + RESTO + r'?\btag\s+(?!-l\b|--list\b|-n|-v\b|--contains\b|--points-at\b|--sort\b)' + RESTO + r'\bprod-\d{8}'
+        r'|git\s' + RESTO + r'?\bpush\b' + RESTO + r'\bprod-\d{8}'
+        r'|(?:\S*/)?vx\s+prod\b' + RESTO + r'\s--si\b'
+        r'|(?:bash\s+)?(?:\S*/)?(?:manual-deploy-int|vx-deploy-prod)\.sh\b)')
+
+
+def sube_a_prod(cmd):
+    if 'prod' not in cmd and 'manual-deploy' not in cmd:
+        return False
+    import re
+    if re.search(PROD, cmd):
+        return True
+    # crear el tag por la API de GitLab
+    return bool('curl' in cmd and 'repository/tags' in cmd and re.search(r'prod-\d{8}', cmd)
+                and re.search(r'-X\s*POST|--request[ =]POST|\s(?:-d|--data\S*|-F|--form\S*)\s', cmd))
+
+
 # Reunión cerca: se le avisa al agente al empezar un turno y antes de subir a testing o prod, para que decida si
-# conviene arrancar algo que después haya que mirar. Informa, no bloquea. La consola deja en este archivo nada más
-# que horarios: el título lo escribe quien invita y no tiene que llegarle a un agente.
+# conviene arrancar algo que después haya que mirar. Informa, no bloquea; la excepción es subir a prod, que con la
+# reunión encima le pregunta al usuario. La consola deja en este archivo nada más que horarios: el título lo escribe
+# quien invita y no tiene que llegarle a un agente.
 AGENDA = os.environ.get('VX_AGENDA_OUT') or os.path.join(os.environ.get('XDG_RUNTIME_DIR', ''), 'vectrix-reuniones.json')
 VENTANA = {'UserPromptSubmit': 45, 'SessionStart': 45, 'PreToolUse': 30}  # minutos
 
 
-def reunion(ev, ship):
-    if ev not in VENTANA or (ev == 'PreToolUse' and ship not in ('test', 'prod')) or not os.path.isabs(AGENDA):
+def reunion(ev, ship, a_prod=False):
+    if ev not in VENTANA or (ev == 'PreToolUse' and not a_prod and ship not in ('test', 'prod')) or not os.path.isabs(AGENDA):
         return
     import time
     try:
@@ -59,6 +80,11 @@ def reunion(ev, ship):
         txt = 'El usuario está en una reunión hasta las %s.' % hora(b)
     else:
         txt = 'El usuario tiene una reunión a las %s (en %d min), hasta las %s.' % (hora(a), max(1, round((a - now) / 60)), hora(b))
+    if a_prod:
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': ev, 'permissionDecision': 'ask',
+                                                 'permissionDecisionReason': txt + ' Esto sube a prod: ¿lo hago igual?'}},
+                         ensure_ascii=False))
+        return
     txt += (' No va a poder mirar la pantalla ni reaccionar rápido en ese rato. Antes de subir a testing o prod, o de empezar'
             ' algo que necesite su atención, tené en cuenta si termina antes; si no, proponé dejarlo para después.'
             ' Si ya pidió que se haga ahora, seguí.')
@@ -75,6 +101,7 @@ def main():
     ti = h.get('tool_input') or {}
     detail = ''
     ship = ''
+    a_prod = False
     ntype = ''
     if ev == 'PreToolUse':
         if 'file_path' in ti or 'notebook_path' in ti:
@@ -83,6 +110,7 @@ def main():
             cmd = str(ti.get('command', ''))
             detail = str(ti.get('description') or cmd.split('\n')[0])
             ship = ship_kind(cmd)
+            a_prod = sube_a_prod(cmd)
         elif tool in ('Grep', 'Glob'):
             detail = str(ti.get('pattern', ''))
         elif tool == 'WebFetch':
@@ -95,7 +123,7 @@ def main():
         detail = str(h.get('message', ''))
         # permission_prompt | idle_prompt | elicitation_dialog | auth_success (según la versión de Claude Code)
         ntype = str(h.get('notification_type', '') or '')
-    reunion(ev, ship)
+    reunion(ev, ship, a_prod)
     body = json.dumps({
         'event': ev,
         'session_id': h.get('session_id', ''),

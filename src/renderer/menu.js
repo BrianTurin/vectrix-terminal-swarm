@@ -54,6 +54,7 @@
       { label: 'Renombrar', run: () => li && startRename(li, id) },
       s.meta.running ? { label: 'Detener', confirm: '¿Detener? click de nuevo', danger: true, run: () => vx.stop(id) } : { label: 'Reanudar', run: () => resume(id) },
       ...(s.meta.running && !isShown(id) ? [{ label: 'Pausar (libera memoria)', run: () => pauseSession(id) }] : []),
+      ...(s.meta.running ? [{ label: 'Seguir en el celular…', run: () => window.vxCelular.una(id) }] : []),
       ...(id !== activeId && !(panes && panes.includes(id)) ? [{ label: 'Abrir al lado', run: () => toggleSplit(id) }] : []),
       ...(panes ? [{ label: 'Cerrar la vista dividida', run: () => toggleSplit() }] : []),
       ...(order.some((x) => x !== id && !S.get(x).meta.running)

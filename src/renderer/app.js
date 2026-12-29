@@ -1201,7 +1201,7 @@ const zoomKey = (e) => {
   return 0;
 };
 function isAppShortcut(e) {
-  if (e.ctrlKey && e.shiftKey && ['KeyT', 'KeyW', 'KeyF', 'KeyA', 'KeyE', 'KeyB', 'KeyP', 'KeyD', 'KeyR'].includes(e.code)) return true;
+  if (e.ctrlKey && e.shiftKey && ['KeyT', 'KeyW', 'KeyF', 'KeyG', 'KeyA', 'KeyE', 'KeyB', 'KeyP', 'KeyD', 'KeyR'].includes(e.code)) return true;
   if (zoomKey(e)) return true;
   if (e.ctrlKey && (e.key === 'Tab' || e.key === 'PageUp' || e.key === 'PageDown')) return true;
   if (e.altKey && !e.ctrlKey && /^Digit[1-9]$/.test(e.code)) return true;
@@ -1233,6 +1233,7 @@ window.addEventListener(
     else if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') toggleSplit();
     else if (e.ctrlKey && e.shiftKey && e.code === 'KeyR') repaintAll(true);
     else if (e.ctrlKey && e.shiftKey && e.code === 'KeyF') openSearch();
+    else if (e.ctrlKey && e.shiftKey && e.code === 'KeyG') window.vxBuscar.open();
     else if (e.ctrlKey && e.shiftKey && e.code === 'KeyW') activeId && closeOrRemove(activeId);
     else if (e.ctrlKey && (e.key === 'Tab' || e.key === 'PageUp' || e.key === 'PageDown'))
       cycle(e.key === 'PageUp' || (e.key === 'Tab' && e.shiftKey) ? -1 : 1);
@@ -1290,6 +1291,7 @@ const SHORTCUTS = [
   ['Sesiones'],
   ['Ctrl ⇧ T', 'Nueva sesión'],
   ['Ctrl ⇧ P', 'Ir a… (buscar sesión o acción por nombre)'],
+  ['Ctrl ⇧ G', 'Buscar en todas las conversaciones'],
   ['Alt 1…9', 'Ir a la sesión N'],
   ['Ctrl Tab · Ctrl ⇧ Tab', 'Sesión siguiente / anterior'],
   ['Ctrl ⇧ E', 'Te necesitan: ver y contestar todo lo que te espera'],

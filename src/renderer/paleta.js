@@ -30,6 +30,10 @@ function paletteItems() {
   const inTaller = document.body.classList.contains('view-taller');
   const actions = [
     { name: 'Nueva sesión', key: 'Ctrl ⇧ T', run: openModal },
+    { name: 'Buscar en todas las conversaciones…', key: 'Ctrl ⇧ G', run: () => window.vxBuscar.open() },
+    { name: 'Resumen del día: qué se hizo y qué salió a prod', run: () => window.vxResumen.open() },
+    { name: 'Disco: cuánto queda y qué lo ocupa', run: () => window.vxDisco.open() },
+    { name: 'Celular: conectar o no las sesiones nuevas a la app de Claude', run: () => window.vxCelular.todas() },
     { name: 'Historial: abrir una conversación anterior…', run: openHistory },
     ...([...S.values()].filter((x) => x.meta.running).length > 1 ? [{ name: 'Mandar el mismo mensaje a varias sesiones…', run: openBroadcast }] : []),
     ...(closed.length > 1 ? [{ name: `Reanudar las ${closed.length} cerradas`, run: async () => { for (const id of closed) await resume(id, { focus: false }); } }] : []),

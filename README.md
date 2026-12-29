@@ -11,7 +11,11 @@ App de escritorio (Electron + xterm.js + node-pty) con un listado de sesiones de
 - **Subagentes**: cada sesión muestra debajo los subagentes que lanzó (activos y los que terminaron hace poco); click para ver lo que están haciendo.
 - **Estado en vivo** por sesión — trabajando / pide permiso / te espera / lista / cerrada — leído del título que emite Claude Code y, con los hooks instalados, de sus pedidos de permiso.
 - **Te necesitan** (`Ctrl+Shift+E`, o el contador de arriba): todas las sesiones que piden permiso o esperan respuesta, con la pregunta a la vista, para contestarlas desde un solo lugar sin ir una por una.
-- **Agenda**: la próxima reunión arriba a la derecha, con aviso 10 minutos antes y al empezar, y botón para entrar. Se conecta con la dirección secreta iCal de cada calendario (Google Calendar → Configuración → tu calendario → *Integrar el calendario*); es sólo lectura y queda en la PC con permisos `600`. Con los hooks instalados, los agentes saben que tenés una reunión cerca —nada más que el horario, nunca el título— al empezar un turno y antes de subir a testing o prod.
+- **Agenda**: la próxima reunión arriba a la derecha, con aviso 10 minutos antes y al empezar, y botón para entrar. Se conecta con la dirección secreta iCal de cada calendario (Google Calendar → Configuración → tu calendario → *Integrar el calendario*); es sólo lectura y queda en la PC con permisos `600`. Con los hooks instalados, los agentes saben que tenés una reunión cerca —nada más que el horario, nunca el título— al empezar un turno y antes de subir a testing o prod. Con una reunión en curso o a 30 minutos o menos, subir a **prod** pide tu confirmación.
+- **Buscar en todas las conversaciones** (`Ctrl+Shift+G`): busca en lo que escribiste vos y en lo que contestó Claude, de la más nueva a la más vieja, y abre la conversación elegida.
+- **Hoy** (abajo, *hoy*): lo que salió a prod por repo, las conversaciones del día y lo que quedó esperándote.
+- **Disco**: aviso abajo cuando queda poco lugar (90 % usado o menos de 30 GB libres) y detalle de qué ocupa, con el comando para limpiarlo. La consola nunca borra nada.
+- **Seguir en el celular** (click derecho en una sesión, o para todas las nuevas desde *Ir a…*): usa Remote Control de Claude Code. Viene apagado; mientras una sesión está conectada, su conversación se guarda en los servidores de Anthropic.
 - **Ticket y etapa** de cada sesión (`VX-380 · falta prod`), según los worktrees que editó y `vx tablero`, y aviso **mismo worktree** cuando dos sesiones están editando el mismo.
 - **Trabajos y cola** en la barra de abajo: los `vx subir`, `checks`, `pipeline`… en marcha, de qué sesión son y cuántos cupos de la cola quedan.
 - **Consumo**: tokens de hoy por sesión (con sus subagentes) y aviso cuando el contexto ya es tan grande que conviene `/compact` o `/clear`.
@@ -87,6 +91,7 @@ Si la instalaste con `git clone`, la consola revisa al arrancar (y cada 6 h) si 
 | `Ctrl+Shift+A` | Ir a la próxima sesión que te espera o pide permiso |
 | `Ctrl+Shift+W` | Detener la sesión (o quitarla de la lista si ya está cerrada) |
 | `Ctrl+Shift+F` | Buscar en la terminal (`Enter` siguiente, `Shift+Enter` anterior, `Esc` cerrar) |
+| `Ctrl+Shift+G` | Buscar en todas las conversaciones |
 | `Ctrl` `+` / `−` / `0` | Letra más grande / más chica / normal |
 | `Ctrl+Shift+B` | Mostrar u ocultar el panel de sesiones |
 | `Ctrl+Shift+D` | Vista dividida: abrir / cerrar |
