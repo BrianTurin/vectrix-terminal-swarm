@@ -237,12 +237,13 @@ body.sb-off .sidebar, body.sb-off .sidebar-resizer { display: none; }
   width: 8px; height: 8px; border-radius: 50%;
   background: var(--dead);
 }
-.st-working .s-dot { background: var(--working); box-shadow: 0 0 8px var(--working); animation: pulse 1.1s ease-in-out infinite; }
+.st-working .s-dot { background: var(--working); box-shadow: 0 0 8px var(--working); }
 .st-attention .s-dot { background: var(--attention); box-shadow: 0 0 10px var(--attention); }
-.st-permission .s-dot { background: var(--attention); box-shadow: 0 0 10px var(--attention); animation: pulse 0.9s ease-in-out infinite; }
+.st-permission .s-dot { background: var(--attention); box-shadow: 0 0 10px var(--attention); }
+/* late por reloj (pausa.js), no con una animación infinita */
+.beat .st-working .s-dot, .beat .st-permission .s-dot { transform: scale(0.65); opacity: 0.6; }
 .st-idle .s-dot { background: var(--done); box-shadow: 0 0 6px var(--vx-glow); }
 .st-exited .s-dot { background: transparent; border: 1.5px solid var(--dead); }
-@keyframes pulse { 50% { transform: scale(0.6); opacity: 0.55; } }
 
 .s-name {
   grid-column: 2; font-weight: 500; font-size: 13.5px;
@@ -271,6 +272,17 @@ body.sb-off .sidebar, body.sb-off .sidebar-resizer { display: none; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .s-title:empty { display: none; }
+/* ticket, qué le falta y aviso de dos sesiones en el mismo worktree */
+.s-extra { grid-column: 2 / 4; display: flex; align-items: center; gap: 7px; font: 11px var(--mono); color: var(--faint); min-width: 0; }
+.s-extra:not(:has(:not(:empty))) { display: none; }
+.s-extra > :empty { display: none; }
+.s-key { flex: none; border: 1px solid var(--line-strong); border-radius: 4px; background: none; padding: 0 5px; font: 600 10.5px var(--mono); color: var(--vx-bright); cursor: pointer; }
+.s-key:hover { border-color: var(--vx); }
+.s-stage { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.s-stage[data-tone='pend'] { color: var(--attention); }
+.s-stage[data-tone='curso'] { color: var(--working); }
+.s-clash { flex: none; margin-left: auto; color: #1a1200; background: var(--attention); border-radius: 4px; padding: 0 5px; font-weight: 600; font-size: 10px; }
+.s-ctx.high { color: var(--attention); }
 .s-meta {
   grid-column: 2 / 4; display: flex; gap: 8px;
   font: 11px var(--mono); color: var(--faint);
@@ -589,8 +601,7 @@ body.view-taller .stage-head, body.view-taller .terminals, body.view-taller .emp
 /* aviso de versión nueva */
 .sb-update { display: inline-flex; align-items: center; gap: 8px; margin-right: 14px; color: var(--vx-bright); font: 500 11px var(--mono); }
 .sb-update[hidden] { display: none; }
-.sb-update-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--vx-bright); box-shadow: 0 0 8px var(--vx-glow); animation: vx-pulse 1.6s ease-in-out infinite; }
-@keyframes vx-pulse { 50% { opacity: 0.35; } }
+.sb-update-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--vx-bright); box-shadow: 0 0 8px var(--vx-glow); }
 .sb-update button {
   padding: 1px 10px; border-radius: 5px; border: 1px solid var(--vx); background: rgba(47, 111, 214, 0.18);
   color: #e6eefb; font: 600 10.5px var(--mono); cursor: pointer;
@@ -671,7 +682,8 @@ body.view-taller .stage-head, body.view-taller .terminals, body.view-taller .emp
 
 /* ---------- branding de la terminal ---------- */
 /* Tecnológico pero suave: grilla de puntos fija, V de Vectrix tenue de fondo y, mientras Claude
-   trabaja, la V respira y baja una línea de escaneo. Sólo opacity/transform: no repinta el texto. */
+   trabaja, la V se enciende un poco. Quieto a propósito: con animaciones infinitas, que alguien trabajara
+   costaba componer la ventana entera a 60 cuadros por segundo (2/3 del CPU de la consola). */
 .term {
   background:
     radial-gradient(circle at 1px 1px, rgba(120, 170, 255, 0.07) 1px, transparent 1.5px) 0 0 / 22px 22px,
@@ -694,38 +706,18 @@ body.view-taller .stage-head, body.view-taller .terminals, body.view-taller .emp
   z-index: 0;
   transition: opacity 1.2s ease;
 }
-.term::after {
-  content: '';
-  position: absolute;
-  left: 0; right: 0; top: 0;
-  height: 140px;
-  background: linear-gradient(to bottom, transparent, oklch(0.78 0.12 240 / 0.035) 70%, oklch(0.78 0.12 240 / 0.09) 99%, transparent);
-  transform: translateY(-160px);
-  opacity: 0;
-  pointer-events: none;
-  z-index: 0;
-  transition: opacity 1.2s ease;
-}
 .term .xterm { position: relative; z-index: 1; }
 /* xterm pinta el fondo del tema en línea sobre el contenedor con scroll: se transparenta para ver la grilla y la V */
 .term .xterm-scrollable-element { background-color: transparent !important; }
-.term.st-working::before { opacity: 0.075; animation: vx-v-breathe 6s ease-in-out infinite; }
-.term.st-working::after { opacity: 1; animation: vx-scan 7s cubic-bezier(0.45, 0, 0.55, 1) infinite; }
-@keyframes vx-v-breathe { 50% { opacity: 0.11; } }
-@keyframes vx-scan { to { transform: translateY(calc(100vh)); } }
+.term.st-working::before { opacity: 0.1; }
 
 /* el isologo que tapa el logo de Claude aparece suave la primera vez (clase .vx-in, la pone app.js al
-   colocarlo: al volver a una sesión no se repite) y brilla lento mientras trabaja */
+   colocarlo: al volver a una sesión no se repite) */
 .vx-logo-mask.vx-in::before { animation: vx-logo-in 0.6s cubic-bezier(0.16, 1, 0.3, 1) both; }
-.term.st-working .vx-logo-mask::before { animation: vx-logo-glow 3.5s ease-in-out infinite; }
-.term.st-working .vx-logo-mask.vx-in::before {
-  animation: vx-logo-in 0.6s cubic-bezier(0.16, 1, 0.3, 1) both, vx-logo-glow 3.5s ease-in-out 0.6s infinite;
-}
 @keyframes vx-logo-in { from { opacity: 0; transform: scale(0.85); } }
-@keyframes vx-logo-glow { 50% { filter: drop-shadow(0 0 5px var(--vx-glow)); } }
 
 @media (prefers-reduced-motion: reduce) {
-  .term::before, .term::after, .vx-logo-mask::before { animation: none !important; }
+  .vx-logo-mask::before { animation: none !important; }
 }
 
 /* ---------- imágenes de Claude Code ([Image #N]) ---------- */
@@ -845,3 +837,56 @@ body.view-fabrica .stage-head, body.view-fabrica .terminals, body.view-fabrica .
 .fb-run { color: var(--working); }
 .fb-void { padding: 10px 6px; color: var(--muted); font: 12px var(--sans); }
 @media (max-width: 1200px) { .fb-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); } }
+
+/* ---------- te necesitan (Ctrl+Shift+E) ---------- */
+.pend {
+  position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; width: min(460px, 100%); display: flex; flex-direction: column;
+  background: var(--panel); border-left: 1px solid var(--line-strong); box-shadow: -24px 0 50px -20px rgba(0, 0, 0, 0.8);
+}
+.pend[hidden], .pend [hidden] { display: none; }
+.pend-head { display: flex; align-items: center; padding: 12px 16px; border-bottom: 1px solid var(--line); font-weight: 600; font-size: 14px; }
+.pend-head .count { font: 600 11px var(--mono); }
+.pend-head [data-x] { margin-left: auto; }
+.pend-list { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.pend-none { margin: auto; color: var(--faint); font-size: 13px; }
+.pend-card { flex: none; padding: 11px 12px; border: 1px solid var(--line-strong); border-radius: 10px; background: var(--panel-2); display: flex; flex-direction: column; gap: 8px; }
+.pc-top { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.pc-top .s-dot { flex: none; }
+.pc-name { flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 0; color: var(--text); font: 500 13.5px inherit; font-family: inherit; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pc-name:hover { text-decoration: underline; }
+.pc-tag { flex: none; font: 600 10px var(--mono); color: var(--attention); }
+.pc-detail { font-size: 12.5px; line-height: 1.5; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 190px; overflow-y: auto; }
+.pc-q { font-size: 13px; font-weight: 500; }
+.pc-detail:empty, .pc-q:empty, .pc-opts:empty { display: none; }
+.pc-opts { display: flex; flex-direction: column; gap: 6px; }
+.pc-opts .ghost { text-align: left; padding: 7px 11px; border-radius: 7px; font-size: 12.5px; white-space: normal; }
+.pc-reply textarea { width: 100%; resize: vertical; padding: 8px 10px; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--text); font: 13px/1.45 inherit; font-family: inherit; outline: none; }
+.pc-reply textarea:focus { border-color: var(--vx); }
+.pc-row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+
+/* ---------- agenda ---------- */
+button.stat.ag { flex: none; max-width: 340px; margin-right: 12px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); border-color: var(--line); background: rgba(255, 255, 255, 0.015); }
+button.stat.ag[hidden] { display: none; }
+button.stat.ag:hover { color: var(--text); background: rgba(255, 255, 255, 0.06); }
+button.stat.ag.soon { color: var(--attention); border-color: oklch(0.8 0.15 75 / 0.5); background: oklch(0.8 0.15 75 / 0.12); }
+button.stat.ag.live { color: #1a1200; background: var(--attention); border-color: var(--attention); }
+.ag-body h3 { margin: 14px 0 6px; font-size: 12.5px; font-weight: 600; color: var(--text); }
+.ag-body h3::first-letter { text-transform: uppercase; }
+.ag-days { max-height: 44vh; overflow-y: auto; }
+.ag-days h3:first-child { margin-top: 0; }
+.ag-ev, .ag-cal { display: flex; align-items: center; gap: 12px; padding: 5px 0; min-height: 34px; }
+.ag-time { flex: none; font: 12px var(--mono); color: var(--faint); }
+.ag-ev .ag-time { width: 92px; }
+.ag-name { flex: 1; min-width: 0; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-ev.soft .ag-name { color: var(--muted); }
+.ag-ev.live .ag-time, .ag-cal.err .ag-time { color: var(--attention); }
+.ag-body button { flex: none; padding: 5px 12px; border-radius: 7px; font-size: 12.5px; }
+.ag-add { display: flex; gap: 8px; margin-top: 6px; }
+.ag-add input { flex: 1; min-width: 0; padding: 8px 10px; border-radius: 7px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--text); font: 12.5px var(--mono); outline: none; }
+.ag-add input:focus { border-color: var(--vx); }
+.ag-note { margin: 8px 0 0; font-size: 12px; color: var(--faint); }
+.dialog:has(.ag-body) { width: 620px; }
+
+#sb-jobs { color: var(--working); font-size: 11px; }
+#sb-jobs[hidden] { display: none; }
+#sb-jobs.warn { color: var(--attention); }

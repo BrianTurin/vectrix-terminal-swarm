@@ -30,6 +30,41 @@ def host_of(url):
     return rest.split('/', 1)[0]
 
 
+# Reunión cerca: se le avisa al agente al empezar un turno y antes de subir a testing o prod, para que decida si
+# conviene arrancar algo que después haya que mirar. Informa, no bloquea. La consola deja en este archivo nada más
+# que horarios: el título lo escribe quien invita y no tiene que llegarle a un agente.
+AGENDA = os.environ.get('VX_AGENDA_OUT') or os.path.join(os.environ.get('XDG_RUNTIME_DIR', ''), 'vectrix-reuniones.json')
+VENTANA = {'UserPromptSubmit': 45, 'SessionStart': 45, 'PreToolUse': 30}  # minutos
+
+
+def reunion(ev, ship):
+    if ev not in VENTANA or (ev == 'PreToolUse' and ship not in ('test', 'prod')) or not os.path.isabs(AGENDA):
+        return
+    import time
+    try:
+        with open(AGENDA) as f:
+            d = json.load(f)
+        now = time.time()
+        if now - d['ts'] / 1000 > 86400:
+            return  # la consola lleva un día cerrada: ya no vale
+        cerca = sorted((float(a) / 1000, float(b) / 1000) for a, b in d['reuniones'])
+        cerca = [(a, b) for a, b in cerca if b > now and a - now <= VENTANA[ev] * 60]
+    except Exception:
+        return
+    if not cerca:
+        return
+    a, b = cerca[0]
+    hora = lambda t: time.strftime('%H:%M', time.localtime(t))
+    if a <= now:
+        txt = 'El usuario está en una reunión hasta las %s.' % hora(b)
+    else:
+        txt = 'El usuario tiene una reunión a las %s (en %d min), hasta las %s.' % (hora(a), max(1, round((a - now) / 60)), hora(b))
+    txt += (' No va a poder mirar la pantalla ni reaccionar rápido en ese rato. Antes de subir a testing o prod, o de empezar'
+            ' algo que necesite su atención, tené en cuenta si termina antes; si no, proponé dejarlo para después.'
+            ' Si ya pidió que se haga ahora, seguí.')
+    print(json.dumps({'hookSpecificOutput': {'hookEventName': ev, 'additionalContext': txt}}, ensure_ascii=False))
+
+
 def main():
     try:
         h = json.loads(sys.stdin.read() or '{}')
@@ -60,6 +95,7 @@ def main():
         detail = str(h.get('message', ''))
         # permission_prompt | idle_prompt | elicitation_dialog | auth_success (según la versión de Claude Code)
         ntype = str(h.get('notification_type', '') or '')
+    reunion(ev, ship)
     body = json.dumps({
         'event': ev,
         'session_id': h.get('session_id', ''),

@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('vx', {
   create: (opts) => ipcRenderer.invoke('sessions:create', opts),
   resume: (id, size) => ipcRenderer.invoke('sessions:resume', id, size),
   stop: (id) => ipcRenderer.invoke('sessions:stop', id),
+  sleep: (id) => ipcRenderer.invoke('sessions:sleep', id),
   remove: (id) => ipcRenderer.invoke('sessions:remove', id),
   update: (id, patch) => ipcRenderer.invoke('sessions:update', id, patch),
   reorder: (ids) => ipcRenderer.invoke('sessions:reorder', ids),
@@ -14,6 +15,14 @@ contextBridge.exposeInMainWorld('vx', {
   updateLatest: () => ipcRenderer.invoke('update:latest'),
   updateApply: () => ipcRenderer.invoke('update:apply'),
   tablero: () => ipcRenderer.invoke('fabrica:tablero'),
+  tableroUltimo: () => ipcRenderer.invoke('fabrica:ultimo'),
+  trabajos: () => ipcRenderer.invoke('trabajos:get'),
+  agenda: {
+    get: () => ipcRenderer.invoke('agenda:get'),
+    add: (url) => ipcRenderer.invoke('agenda:add', url),
+    remove: (id) => ipcRenderer.invoke('agenda:remove', id),
+    refresh: () => ipcRenderer.invoke('agenda:refresh'),
+  },
   tallerState: () => ipcRenderer.invoke('taller:get'),
   transcript: (id, agentId) => ipcRenderer.invoke('taller:transcript', id, agentId),
   adopt: (id, size) => ipcRenderer.invoke('taller:adopt', id, size),
@@ -44,7 +53,7 @@ contextBridge.exposeInMainWorld('vx', {
   },
   home: ipcRenderer.sendSync('home'),
   on: (channel, fn) => {
-    const allowed = ['pty:data', 'pty:exit', 'session:focus', 'sessions:meta', 'win:state', 'taller:state', 'taller:ship', 'taller:ship-done', 'update:available', 'update:progress', 'gpu:gone'];
+    const allowed = ['pty:data', 'pty:exit', 'session:focus', 'sessions:meta', 'win:state', 'taller:state', 'taller:ship', 'taller:ship-done', 'update:available', 'update:progress', 'gpu:gone', 'tablero', 'trabajos', 'agenda', 'agenda:soon', 'agenda:open'];
     if (!allowed.includes(channel)) return;
     ipcRenderer.on(channel, (_e, ...args) => fn(...args));
   },

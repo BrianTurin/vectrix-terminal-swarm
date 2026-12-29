@@ -3,8 +3,9 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const crypto = require('crypto');
-const net = require('net');
 const { spawn, execFile } = require('child_process');
+const { connect } = require('./sosten');
+const { hasChildren, trabajos } = require('./procesos');
 
 const HOME = os.homedir();
 const STORE = () => path.join(app.getPath('userData'), 'sessions.json');
@@ -31,47 +32,10 @@ let quitting = false;
 let dirty = false; // hay algo sin guardar (título, actividad, orden…)
 let saveTimer = null;
 
-function loadStore() {
-  for (const f of [STORE(), STORE() + '.bak']) {
-    try {
-      const data = JSON.parse(fs.readFileSync(f, 'utf8'));
-      if (Array.isArray(data)) return { sessions: data, active: null }; // formato viejo
-      if (data && Array.isArray(data.sessions)) return data;
-    } catch {}
-  }
-  return { sessions: [], active: null };
-}
-
+const almacen = require('./almacen');
+const loadStore = () => almacen.load(STORE());
 function saveStore() {
-  const list = [...sessions.values()].map(({ meta }) => ({
-    id: meta.id,
-    name: meta.name,
-    cwd: meta.cwd,
-    claudeSessionId: meta.claudeSessionId,
-    title: meta.title || '',
-    createdAt: meta.createdAt,
-    lastActivity: meta.lastActivity,
-    // "open" = tiene que estar abierta. No es lo mismo que "running": al arrancar, hasta que el renderer
-    // la reanuda (y con la intro en pantalla tarda), todavía no corre; si la app se cerraba en ese rato
-    // se guardaba como cerrada y la sesión no volvía a abrirse sola.
-    open: !!meta.open,
-  }));
-  // escritura atómica: tmp + fsync + rename, y copia de la versión anterior
-  // (un corte de luz en medio de la escritura no puede dejar el archivo roto)
-  const file = STORE();
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp`;
-  const fd = fs.openSync(tmp, 'w');
-  try {
-    fs.writeSync(fd, JSON.stringify({ sessions: list, active: activeId }, null, 2));
-    fs.fsyncSync(fd);
-  } finally {
-    fs.closeSync(fd);
-  }
-  try {
-    fs.copyFileSync(file, `${file}.bak`);
-  } catch {}
-  fs.renameSync(tmp, file);
+  almacen.save(STORE(), [...sessions.values()].map(({ meta }) => meta), activeId);
   dirty = false;
   clearTimeout(saveTimer);
   saveTimer = null;
@@ -116,70 +80,7 @@ const SOCK_DIR = path.join(
 );
 const sockPath = (id) => path.join(SOCK_DIR, `${id}.sock`);
 
-// cliente del sostenedor con la misma forma que una pty de node-pty (onData, onExit, write, resize, kill)
-function connectHolder(id, timeoutMs = 1500) {
-  return new Promise((resolve) => {
-    const sock = net.connect(sockPath(id));
-    const dataFns = [];
-    const exitFns = [];
-    let hello = null;
-    let done = false;
-    let exited = false;
-    const finish = (v) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve(v);
-    };
-    const timer = setTimeout(() => {
-      sock.destroy();
-      finish(null);
-    }, timeoutMs);
-    const fireExit = (code) => {
-      if (exited) return;
-      exited = true;
-      for (const f of exitFns) f({ exitCode: code });
-    };
-    const proc = {
-      onData: (f) => dataFns.push(f),
-      onExit: (f) => exitFns.push(f),
-      write: (d) => !sock.destroyed && sock.write(JSON.stringify({ t: 'w', d }) + '\n'),
-      resize: (c, r) => !sock.destroyed && sock.write(JSON.stringify({ t: 'r', c, r }) + '\n'),
-      kill: () => !sock.destroyed && sock.write(JSON.stringify({ t: 'k' }) + '\n'),
-      detach: () => {
-        exited = true; // soltar sin avisar "terminó": la sesión sigue viva en su sostenedor
-        sock.destroy();
-      },
-    };
-    sock.setEncoding('utf8');
-    let acc = '';
-    sock.on('data', (s) => {
-      acc += s;
-      let i;
-      while ((i = acc.indexOf('\n')) >= 0) {
-        const line = acc.slice(0, i);
-        acc = acc.slice(i + 1);
-        let m;
-        try {
-          m = JSON.parse(line);
-        } catch {
-          continue;
-        }
-        if (m.t === 'hello') {
-          hello = m;
-          finish({ proc, buf: m.buf || '' });
-        } else if (m.t === 'd') for (const f of dataFns) f(m.d);
-        else if (m.t === 'x') fireExit(m.code);
-      }
-    });
-    sock.on('error', () => finish(null));
-    // si el sostenedor se muere sin avisar (lo mataron), la sesión terminó
-    sock.on('close', () => {
-      if (!hello) return finish(null);
-      fireExit(null);
-    });
-  });
-}
+const connectHolder = (id, timeoutMs) => connect(sockPath(id), timeoutMs);
 
 function startHolder(meta, cols, rows) {
   const resume = conversationExists(meta.claudeSessionId, meta.cwd);
@@ -268,7 +169,9 @@ function wireProc(meta, proc, buf) {
     send('pty:exit', meta.id, exitCode);
     // al salir de la app las sesiones mueren, pero tienen que quedar marcadas como abiertas
     if (!quitting) {
-      meta.open = false;
+      // en pausa: se cerró para liberar memoria, pero sigue contando como abierta y vuelve sola al entrar
+      meta.open = !!entry.sleeping;
+      entry.sleeping = false;
       scheduleSave();
     }
   });
@@ -467,6 +370,22 @@ ipcMain.handle('sessions:stop', (_e, id) => {
   entry?.proc?.kill();
 });
 
+// Pausar: cierra Claude para liberar su memoria (la conversación está en disco) y al entrar se reanuda.
+// Sólo si está quieta de verdad: nada colgado del proceso ni tareas programadas, que se perderían.
+ipcMain.handle('sessions:sleep', async (_e, id) => {
+  const entry = sessions.get(id);
+  if (!entry?.proc) return { error: 'La sesión no está abierta' };
+  const p = (taller?.state() || []).find((x) => x.id === entry.meta.claudeSessionId);
+  if (!p || !taller.verify(p)) return { error: 'No pude confirmar que esté quieta' };
+  if (p.status !== 'idle' || p.activity?.waiting || p.subagents?.some((a) => a.running) || hasChildren(p.pid)) return { error: 'Tiene algo en marcha' };
+  if (!conversationExists(entry.meta.claudeSessionId, entry.meta.cwd)) return { error: 'Todavía no tiene conversación guardada' };
+  if (await taller.scheduled(p.id)) return { error: 'Tiene tareas programadas' };
+  if (!entry.proc) return { error: 'La sesión no está abierta' };
+  entry.sleeping = true;
+  entry.proc.kill();
+  return { ok: true };
+});
+
 ipcMain.handle('sessions:remove', (_e, id) => {
   const entry = sessions.get(id);
   if (!entry) return;
@@ -540,12 +459,15 @@ ipcMain.handle('taller:adopt', async (_e, id, size) => {
 // Tablero de la fábrica: `vx tablero` cruza Jira, GitLab, los worktrees y las sesiones. Tarda unos segundos y
 // hace red, así que si ya hay una lectura en curso se comparte.
 let tableroEnCurso = null;
-ipcMain.handle('fabrica:tablero', () => {
-  const bin = process.env.VX_BIN || path.join(os.homedir(), '.local', 'bin', 'vx');
+let ultimoTablero = null;
+function leerTablero() {
   tableroEnCurso ||= new Promise((resolve) => {
-    execFile(bin, ['tablero', '--json'], { timeout: 120000, maxBuffer: 32 << 20 }, (err, out, stderr) => {
+    execFile(VX_BIN, ['tablero', '--json'], { timeout: 120000, maxBuffer: 32 << 20 }, (err, out, stderr) => {
       try {
-        resolve(JSON.parse(out));
+        const data = JSON.parse(out);
+        ultimoTablero = data;
+        send('tablero', data);
+        resolve(data);
       } catch {
         const viejo = /invalid choice/.test(stderr || '');
         resolve({ error: viejo ? 'Este vx todavía no trae el tablero: actualizá el checkout de vectrix-claude.' : String(stderr || err?.message || 'vx no respondió').trim().slice(-300) });
@@ -553,7 +475,44 @@ ipcMain.handle('fabrica:tablero', () => {
     });
   }).finally(() => (tableroEnCurso = null));
   return tableroEnCurso;
+}
+ipcMain.handle('fabrica:tablero', leerTablero);
+ipcMain.handle('fabrica:ultimo', () => ultimoTablero);
+
+// Barra de abajo: comandos de vx en marcha (subir, checks, pipeline…) y cupos de la cola. Con la ventana
+// minimizada no se consulta nada.
+const VX_BIN = process.env.VX_BIN || path.join(HOME, '.local', 'bin', 'vx');
+let cola = '';
+let lastJobs = '';
+const visible = () => win && !win.isDestroyed() && !win.isMinimized() && win.isVisible();
+function mirarTrabajos() {
+  if (!visible() || !taller) return;
+  const pids = new Map(taller.state().map((x) => [x.pid, x.id]));
+  const st = { jobs: trabajos(pids), cola };
+  const sig = JSON.stringify([st.cola, st.jobs.map((j) => [j.pid, j.session])]);
+  if (sig === lastJobs) return;
+  lastJobs = sig;
+  send('trabajos', st);
+}
+function mirarCola() {
+  if (!visible() || !fs.existsSync(VX_BIN)) return;
+  execFile(VX_BIN, ['cola'], { timeout: 10000 }, (err, out) => {
+    const m = !err && String(out).match(/(\d+) de (\d+) cupos en uso · (.*)/);
+    cola = m ? { used: +m[1], total: +m[2], waiting: !/nadie/.test(m[3]) } : '';
+    mirarTrabajos();
+  });
+}
+ipcMain.handle('trabajos:get', () => {
+  lastJobs = '';
+  mirarTrabajos();
 });
+
+// Agenda: avisa aunque la ventana esté al frente (una reunión no se puede perder)
+let agenda = null;
+ipcMain.handle('agenda:get', () => agenda?.state() ?? { calendars: [], events: [] });
+ipcMain.handle('agenda:add', (_e, url) => agenda?.add(url) ?? { error: 'no disponible' });
+ipcMain.handle('agenda:remove', (_e, id) => agenda?.remove(String(id)));
+ipcMain.handle('agenda:refresh', () => agenda?.refresh());
 ipcMain.handle('ui:get-active', () => activeId);
 ipcMain.on('ui:set-active', (_e, id) => {
   if (activeId === id || !sessions.has(id)) return;
@@ -583,7 +542,10 @@ ipcMain.handle('folders:pick', async () => {
 // de basura se las lleva y el click deja de traer la sesión al frente.
 const liveNotes = new Set();
 ipcMain.on('notify', (_e, id, title, body) => {
-  if (win?.isFocused() || !Notification.isSupported()) return;
+  if (!win?.isFocused()) showNote(title, body, () => send('session:focus', id));
+});
+function showNote(title, body, onClick) {
+  if (!Notification.isSupported()) return;
   const n = new Notification({ title: String(title || 'Vectrix Console'), body: String(body || ''), icon: ICON, silent: false });
   liveNotes.add(n);
   if (liveNotes.size > 30) liveNotes.delete(liveNotes.values().next().value);
@@ -594,10 +556,10 @@ ipcMain.on('notify', (_e, id, title, body) => {
     if (win.isMinimized()) win.restore();
     win.show();
     win.focus();
-    send('session:focus', id);
+    onClick?.();
   });
   n.show();
-});
+}
 
 ipcMain.on('win:minimize', () => win?.minimize());
 ipcMain.on('win:maximize', () => win && (win.isMaximized() ? win.unmaximize() : win.maximize()));
@@ -800,6 +762,24 @@ app.whenReady().then(async () => {
     refreshBranches();
   }, 20000);
   createWindow();
+  const data = app.getPath('userData');
+  agenda = require('./agenda').startAgenda({
+    dir: data,
+    // lo leen los hooks de las sesiones; con datos de prueba (VX_DATA) no se pisa el de verdad
+    out: process.env.VX_AGENDA_OUT || (process.env.VX_DATA || !process.env.XDG_RUNTIME_DIR ? path.join(data, 'reuniones.json') : path.join(process.env.XDG_RUNTIME_DIR, 'vectrix-reuniones.json')),
+    send,
+    notify: (e, min) => {
+      showNote(min > 1 ? `En ${min} minutos: ${e.title}` : `Empieza ahora: ${e.title}`, e.link ? 'Hacé click para ver la agenda y entrar' : e.location || '', () => send('agenda:open'));
+      send('agenda:soon', e, min);
+    },
+  });
+  setInterval(mirarTrabajos, 6000);
+  setInterval(mirarCola, 30000);
+  setTimeout(mirarCola, 4000);
+  // ticket y etapa de cada sesión: el tablero hace red, así que cada 10 minutos y sólo con la ventana a la vista
+  const tableroSolo = () => visible() && fs.existsSync(VX_BIN) && leerTablero();
+  setTimeout(tableroSolo, 15000);
+  setInterval(tableroSolo, 10 * 60 * 1000);
   // Taller: presencia y actividad de todas las sesiones de Claude de la PC
   taller = require('./taller')(send);
   // aviso de versión nueva (instalaciones por git clone)
@@ -813,6 +793,7 @@ app.on('before-quit', () => {
   } catch {}
   quitting = true;
   taller?.stop();
+  agenda?.stop();
   // las sesiones NO se cortan: siguen en sus sostenedores y la consola se reengancha al volver
   for (const { proc } of sessions.values()) proc?.detach?.();
 });

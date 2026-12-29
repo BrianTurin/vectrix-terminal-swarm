@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
+const { crearRastro } = require('./rastro');
 
 const PORT = Number(process.env.VX_TALLER_PORT || 47821);
 const SESSIONS_DIR = path.join(os.homedir(), '.claude', 'sessions');
@@ -171,6 +172,7 @@ function readTranscript(file, { sidechain = false } = {}) {
 module.exports = function startTaller(send) {
   const presence = new Map(); // sessionId → { name, cwd, status, pid, updatedAt }
   const activity = new Map(); // sessionId → { event, tool, detail, at, waiting, helpers }
+  const rastro = crearRastro();
   let pushTimer = null;
   let lastPushed = '';
 
@@ -229,7 +231,7 @@ module.exports = function startTaller(send) {
   }
 
   function state() {
-    return [...presence.entries()].map(([id, p]) => ({ id, ...p, activity: activity.get(id) || null }));
+    return [...presence.entries()].map(([id, p]) => ({ id, ...p, activity: activity.get(id) || null, rastro: rastro.get(id) }));
   }
 
   // sólo se manda si cambió algo: la pasada es cada 1,5 s y casi siempre da lo mismo
@@ -332,14 +334,41 @@ module.exports = function startTaller(send) {
   server.on('error', () => {});
   server.listen(PORT, '127.0.0.1');
 
+  // tokens del día, repos editados y ticket: lee las conversaciones de a una, sólo lo nuevo
+  let tracing = false;
+  async function trace() {
+    if (tracing) return;
+    tracing = true;
+    try {
+      for (const id of [...presence.keys()]) await rastro.update(id, titles.get(id)?.file).catch(() => {});
+      rastro.keep(new Set(presence.keys()));
+      push();
+    } finally {
+      tracing = false;
+    }
+  }
+
   scan();
   const timer = setInterval(scan, 1500);
+  const traceTimer = setInterval(trace, 20000);
+  setTimeout(trace, 3000);
   try {
     fs.watch(SESSIONS_DIR, () => setTimeout(scan, 100));
   } catch {}
 
   return {
     state,
+    // ¿la conversación programó tareas (CronCreate, ScheduleWakeup, Monitor)? Viven dentro del proceso de Claude.
+    scheduled: async (id) => {
+      const file = transcriptFor(id, presence.get(id)?.cwd);
+      if (!file) return true;
+      let rest = '';
+      for await (const c of fs.createReadStream(file, { encoding: 'utf8', highWaterMark: 1 << 20 })) {
+        if (/"name":"(?:CronCreate|ScheduleWakeup|Monitor)"/.test(rest + c)) return true;
+        rest = c.slice(-64);
+      }
+      return false;
+    },
     verify: (p) => !!p && sameProcess(p.pid, p.procStart),
     transcript: (id, agentId) => {
       const file = transcriptFor(id, presence.get(id)?.cwd);
@@ -347,6 +376,7 @@ module.exports = function startTaller(send) {
     },
     stop() {
       clearInterval(timer);
+      clearInterval(traceTimer);
       server.close();
     },
   };

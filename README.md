@@ -10,7 +10,13 @@ App de escritorio (Electron + xterm.js + node-pty) con un listado de sesiones de
 - **Sesiones de toda la PC**: las sesiones de Claude Code abiertas en otras terminales aparecen en "En otras terminales", con su conversación en vivo (solo lectura). "Traer a la consola" la cierra allá y la reanuda acá con la misma conversación.
 - **Subagentes**: cada sesión muestra debajo los subagentes que lanzó (activos y los que terminaron hace poco); click para ver lo que están haciendo.
 - **Estado en vivo** por sesión — trabajando / pide permiso / te espera / lista / cerrada — leído del título que emite Claude Code y, con los hooks instalados, de sus pedidos de permiso.
-- **Notificaciones** de escritorio cuando una sesión termina o pide permiso. `Ctrl+Shift+A` (o el contador de arriba) salta a la próxima que te necesita.
+- **Te necesitan** (`Ctrl+Shift+E`, o el contador de arriba): todas las sesiones que piden permiso o esperan respuesta, con la pregunta a la vista, para contestarlas desde un solo lugar sin ir una por una.
+- **Agenda**: la próxima reunión arriba a la derecha, con aviso 10 minutos antes y al empezar, y botón para entrar. Se conecta con la dirección secreta iCal de cada calendario (Google Calendar → Configuración → tu calendario → *Integrar el calendario*); es sólo lectura y queda en la PC con permisos `600`. Con los hooks instalados, los agentes saben que tenés una reunión cerca —nada más que el horario, nunca el título— al empezar un turno y antes de subir a testing o prod.
+- **Ticket y etapa** de cada sesión (`VX-380 · falta prod`), según los worktrees que editó y `vx tablero`, y aviso **mismo worktree** cuando dos sesiones están editando el mismo.
+- **Trabajos y cola** en la barra de abajo: los `vx subir`, `checks`, `pipeline`… en marcha, de qué sesión son y cuántos cupos de la cola quedan.
+- **Consumo**: tokens de hoy por sesión (con sus subagentes) y aviso cuando el contexto ya es tan grande que conviene `/compact` o `/clear`.
+- **Pausa**: las sesiones quietas por 6 horas se cierran solas para liberar memoria (~250 MB cada una) y vuelven con la misma conversación al entrar. Nunca se pausa una que trabaja, tiene algo en marcha o un mensaje a medio escribir. Mientras está en pausa no recibe mensajes de otras sesiones. El plazo se cambia desde *Ir a…*.
+- **Notificaciones** de escritorio cuando una sesión termina o pide permiso. `Ctrl+Shift+A` salta a la próxima que te necesita.
 - **Cerrar no corta nada**: cada sesión corre en su propio proceso (`src/holder.js`), independiente de la ventana. Cerrar o reiniciar la consola deja a Claude trabajando; al volver se reengancha con todo lo que escribió mientras tanto. Sólo **Detener** corta una sesión (y pide confirmación si está trabajando).
 - **Memoria de sesiones**: si la PC se cae o se cierra la sesión de usuario, al volver se reabren solas las sesiones que estaban abiertas (`claude --resume`) y queda seleccionada la que estabas mirando. El guardado es atómico y periódico.
 - **Intro de arranque** "entrando al futuro de los vehículos" (`assets/intro.mp4`): llega el auto Vectrix, Vex te invita a subir de copiloto, arrancás y entrás al túnel; el logo de ARTEKIUM cruza el warp justo cuando aparece la ciudad del futuro y cierra con el logo. Se saltea con cualquier tecla o click.
@@ -25,11 +31,11 @@ App de escritorio (Electron + xterm.js + node-pty) con un listado de sesiones de
 - **Ir a…** (`Ctrl+Shift+P`): buscador de sesiones y acciones. Desde ahí también:
   - **Historial**: reabrir cualquier conversación anterior de Claude Code (de cualquier carpeta) como sesión nueva, con su contexto.
   - **Mismo mensaje a varias sesiones** a la vez (las que están trabajando quedan destildadas por defecto).
-  - **Reanudar sólo la activa** al abrir la consola: las demás quedan «en pausa» y arrancan al entrar. Por defecto se reanudan todas.
+  - **Reanudar sólo la activa** al abrir la consola (por defecto): las demás quedan «en pausa» y arrancan al entrar.
 - **Vista dividida** (`Ctrl+Shift+D` o click derecho → *Abrir al lado*): dos sesiones lado a lado; elegir otra sesión reemplaza el panel donde estás.
 - **Contexto en uso** de cada conversación (◔ 143k) en la lista y en el encabezado, para ver venir la compactación.
 - **Panel de sesiones** ajustable: se arrastra el borde para cambiar el ancho y `Ctrl+Shift+B` lo oculta. Las carpetas recientes van primero al crear una sesión.
-- Dark mode con branding Vectrix (el logo de Claude Code se tapa con el de Vectrix, V de fondo que respira mientras Claude trabaja), fuentes Roboto + JetBrains Mono.
+- Dark mode con branding Vectrix (el logo de Claude Code se tapa con el de Vectrix, V de fondo que se enciende mientras Claude trabaja), fuentes Roboto + JetBrains Mono.
 
 ## Requisitos
 
@@ -77,6 +83,7 @@ Si la instalaste con `git clone`, la consola revisa al arrancar (y cada 6 h) si 
 | `Alt+1` … `Alt+9` | Ir a la sesión N |
 | `Ctrl+Tab` / `Ctrl+Shift+Tab` | Sesión siguiente / anterior |
 | `Ctrl+Shift+P` | Ir a…: buscar una sesión (también las de otras terminales) o una acción escribiendo |
+| `Ctrl+Shift+E` | Te necesitan: ver y contestar lo que te espera |
 | `Ctrl+Shift+A` | Ir a la próxima sesión que te espera o pide permiso |
 | `Ctrl+Shift+W` | Detener la sesión (o quitarla de la lista si ya está cerrada) |
 | `Ctrl+Shift+F` | Buscar en la terminal (`Enter` siguiente, `Shift+Enter` anterior, `Esc` cerrar) |
@@ -93,6 +100,8 @@ La lista completa está en la consola: **atajos**, abajo del panel de sesiones.
 |---|---|---|
 | `VX_REPOS_DIR` | `~/repositories` | Carpeta donde se buscan repos para sugerir al crear una sesión |
 | `VX_DATA` | userData de Electron | Carpeta donde se guardan las sesiones |
+| `VX_BIN` | `~/.local/bin/vx` | El `vx` que se usa para el tablero, los tickets y la cola |
+| `VX_AGENDA_OUT` | `$XDG_RUNTIME_DIR/vectrix-reuniones.json` | Archivo con los horarios de reuniones que leen los hooks |
 | `VX_NO_INTRO` | — | `1` para no mostrar la intro |
 | `VX_INTRO_MUTE` | — | `1` para la intro sin sonido |
 | `VX_CLAUDE_CMD` | `claude` | Comando que corre cada sesión (un wrapper, otra versión o un binario de prueba) |
@@ -100,6 +109,12 @@ La lista completa está en la consola: **atajos**, abajo del panel de sesiones.
 ### Probar sin tocar tus sesiones
 
 `VX_DATA=<carpeta temporal> VX_NO_INTRO=1 VX_SHOT=<captura.png> VX_EVAL='<js>'` abre una instancia aparte, corre el JS en la ventana, guarda lo que devuelve en `<captura.png>.json`, saca la captura y sale. Con `VX_CLAUDE_CMD` apuntando a un script cualquiera no se gasta ninguna sesión real. `npm run check` revisa la sintaxis de todo.
+
+## Desarrollo
+
+`npm run check` revisa la sintaxis y `npm test` corre los tests (con el Node de Electron, porque `node-pty` está compilado para él). Los que cuidan el trabajo en curso son `test/holder.test.js` (la sesión sobrevive a la consola y la lista guardada a un archivo roto) y `test/pantalla.test.js`.
+
+Nada de animaciones CSS infinitas: obligan a componer la ventana entera 60 veces por segundo. Lo que tiene que latir usa la clase `.beat` (`src/renderer/pausa.js`).
 
 ## Notas
 

@@ -8,7 +8,8 @@
     "start": "electron .",
     "rebuild": "electron-rebuild -f -w node-pty",
     "postinstall": "electron-rebuild -f -w node-pty",
-    "check": "node --check src/main.js && node --check src/preload.js && node --check src/taller.js && node --check src/updater.js && node --check src/renderer/app.js && node --check src/renderer/intro.js && node --check src/renderer/swarm.js && node --check src/renderer/fabrica.js && node --check --input-type=module < src/renderer/taller3d.js && python3 -I -c \"import ast; ast.parse(open('bin/vx-taller-hook').read())\" && echo OK"
+    "check": "for f in src/main.js src/preload.js src/taller.js src/updater.js src/holder.js src/almacen.js src/sosten.js src/rastro.js src/procesos.js src/agenda.js src/renderer/app.js src/renderer/enlaces.js src/renderer/paleta.js src/renderer/externas.js src/renderer/menu.js src/renderer/pausa.js src/renderer/pendientes.js src/renderer/agenda.js src/renderer/trabajos.js src/renderer/inicio.js src/renderer/pantalla.js src/renderer/fichas.js src/renderer/intro.js src/renderer/swarm.js src/renderer/fabrica.js; do node --check $f || exit 1; done && node --check --input-type=module < src/renderer/taller3d.js && python3 -I -c \"import ast; ast.parse(open('bin/vx-taller-hook').read())\" && echo OK",
+    "test": "ELECTRON_RUN_AS_NODE=1 electron --test --test-concurrency=1 test/*.test.js"
   },
   "dependencies": {
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
