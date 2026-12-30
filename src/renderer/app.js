@@ -237,6 +237,7 @@ let fontSize = Math.min(24, Math.max(9, Number(prefs.get('fontSize', FONT_DEFAUL
 
 function makeTerm(s) {
   if (s.term) {
+    s.salida.tirar();
     dropGl(s);
     s.term.dispose();
     s.el.remove();
@@ -652,6 +653,7 @@ function termSize() {
 // ---------- sesiones ----------
 function addSession(meta, { focus = true } = {}) {
   const s = { meta, term: null, fit: null, el: null, busy: false, replaying: false, state: 'exited', attention: false, pending: [] };
+  s.salida = crearRetenida((data) => s.term?.write(data));
   S.set(meta.id, s);
   if (!order.includes(meta.id)) order.push(meta.id);
   if (meta.running) makeTerm(s);
@@ -711,6 +713,7 @@ async function removeSession(id) {
   const s = S.get(id);
   if (!s) return;
   await vx.remove(id);
+  s.salida.tirar();
   dropGl(s);
   s.term?.dispose();
   s.el?.remove();
@@ -754,6 +757,7 @@ function select(id, { reveal = true } = {}) {
   for (const pid of panes || [id]) {
     const x = S.get(pid);
     if (!x?.term) continue;
+    x.salida.soltar();
     x.attention = false;
     if (x.term.options.fontSize !== fontSize) x.term.options.fontSize = fontSize;
     ensureGl(x);
@@ -927,13 +931,14 @@ vx.on('pty:data', (id, data) => {
   if (!s) return;
   const now = Date.now();
   s.meta.lastActivity = now;
-  if (s.term) s.term.write(data);
+  if (s.term) s.salida.recibir(data, !isShown(id) && computeState(s) === 'working');
   else s.pending.push(data);
 });
 
 vx.on('pty:exit', (id, code) => {
   const s = S.get(id);
   if (!s) return;
+  s.salida.soltar();
   s.meta.running = false;
   s.meta.exitCode = code;
   s.busy = false;

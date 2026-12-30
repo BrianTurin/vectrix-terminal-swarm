@@ -9,9 +9,11 @@ function screenRows(term) {
   for (let y = b.baseY; y < b.baseY + term.rows; y++) out.push(b.getLine(y));
   return out.filter(Boolean);
 }
-const screenLines = (s) => (s.term ? screenRows(s.term).map((l) => l.translateToString(true)) : []);
+// con salida sin escribir la pantalla es vieja: se escribe y se contesta "no sé" (el que pregunta vuelve a mirar)
+const vieja = (s) => s.salida.hay() && (s.salida.soltar(), true);
+const screenLines = (s) => (s.term && !vieja(s) ? screenRows(s.term).map((l) => l.translateToString(true)) : []);
 function draftOf(s) {
-  if (!s.term) return null;
+  if (!s.term || vieja(s)) return null;
   return hayBorrador(
     screenRows(s.term).map((l) => {
       const row = [];
